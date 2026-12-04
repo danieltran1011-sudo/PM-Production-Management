@@ -8,9 +8,8 @@ OneDrive (công ty)\TIVN-APIC\
 ├─ 00_INBOX\                          ← tải BaoCaoSanXuat.zip về đây, giải nén xong thì chuyển đi
 ├─ PM_Production Management\
 │   ├─ Planning\
-│   │   └─ KH UPDATE\
-│   │       ├─ APA1\                  ← KH_UPDATE_APA1.yyyymmdd (APIC1A)
-│   │       └─ APA2\                  ← KH_UPDATE_APA2.yyyymmdd (APIC1B)
+│   │   └─ KH UPDATE\                 ← KH_UPDATE_APA1.yyyymmdd (APIC1A) và
+│   │                                   KH_UPDATE_APA2.yyyymmdd (APIC1B), chung 1 thư mục
 │   ├─ Production Control\
 │   │   └─ ライン空き\                 ← sổ ライン空き原価配分表 của TI
 │   └─ Cost\                          ← giới hạn quyền truy cập
@@ -35,7 +34,8 @@ Nguyên tắc:
 - Công cụ chỉ ĐỌC file gốc, không sửa file nào trong Planning / Production Control / Cost.
 - Dữ liệu gốc nằm ở đúng mảng nghiệp vụ; công cụ nằm ở MR-03.
 - Không để công cụ trong 00_INBOX (thư mục này dọn mỗi tuần).
-- Giữ nguyên tên file KH_UPDATE dạng ...APA1.20261130 để trang nhận đúng xưởng và ngày.
+- Giữ nguyên tên file KH_UPDATE dạng ...APA1.20261130: trang nhận xưởng (APA1/APA2) và ngày
+  từ tên file, nên không cần tách thư mục con theo xưởng.
 
 
 2. CÀI ĐẶT LẦN ĐẦU / 初回設定
@@ -51,7 +51,7 @@ Nguyên tắc:
    (nếu mở ra ứng dụng khác: chuột phải > Open with > Chrome/Edge).
    Từ nay luôn dùng CÙNG một trình duyệt.
 4) Kéo thả vào ô "Kéo thả file KH_UPDATE vào đây" (mục Dữ liệu) một lần:
-     - cả thư mục Planning\KH UPDATE (APA1 và APA2)
+     - cả thư mục Planning\KH UPDATE
      - các file trong Production Control\ライン空き
      - các file trong Cost\APIC負担金額
 5) Tạo lối tắt (shortcut) của index.html ra màn hình hoặc lưu dấu trang.
@@ -60,7 +60,7 @@ Nguyên tắc:
 3. MỖI THÁNG / 毎月の作業
 --------------------------------------------------------------------------
 1) Lưu file mới vào đúng chỗ:
-     KH_UPDATE mới      → Planning\KH UPDATE\APA1 hoặc APA2
+     KH_UPDATE mới      → Planning\KH UPDATE\ (cả APA1 và APA2)
      sổ ライン空き        → Production Control\ライン空き
      APIC負担金額         → Cost\APIC負担金額
 2) Mở index.html (lối tắt), bấm Ctrl + F5, kéo các file MỚI vào.
