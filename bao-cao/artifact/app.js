@@ -257,6 +257,26 @@
   }
   function afterRisk() { const f = $('#rf'), q = $('#rq'); if (f) f.onchange = () => { st.riskFilter = f.value; render(); }; if (q) q.onchange = () => { st.riskQ = q.value; render(); }; }
 
+  function methodNotes() {
+    const vi = st.lang === 'vi';
+    return vi ? [
+      'Đọc sheet PLANTABLE (header dòng 9, dữ liệu từ dòng 10) ngay trong trình duyệt; file không được gửi đi đâu. Trang chỉ lưu báo cáo tóm tắt và lịch sử độ phủ.',
+      'Xưởng APIC = gộp AP1A/AP1B/AP1C. Công suất 30 line × 32 CN = 960 CN; line nhỏ 小ロット = 16 CN; đơn AB chiếm cả A và B; không cộng trùng khi nhiều đơn chạy song song.',
+      'Dòng chấm (QTY nền chấm) = dòng thứ 2 của chuyền lớn: không cộng SL, giờ chuẩn, chi phí; vẫn tính chiếm line.',
+      'Hàng SMS: style/hợp đồng/item chứa SMS hoặc ghi chú SMS / 展示会サンプル / 展示会投入 (trừ “SMSサンプル対応”), SL ≤500.',
+      'Lệch ETD = 工場ETD − ETD kế hoạch (âm = trễ): Nghiêm trọng ≤ −30, Cao −29…−8, Theo dõi −7…−1.',
+      '受注進行表: đã chốt (ước tính) = đã bắt đầu may hoặc NVL OK (生地 OK & 資材 OK). Đã đối chiếu với 受注進行表 bản 09/11/2026: độ phủ lệch < 3%/tháng.',
+      'Chi phí nhân công 46,29 USD/công-ngày (tham số AT5 của file gốc); mục tiêu tải 90%; các khoảng thời gian trượt theo ngày tham chiếu.',
+    ] : [
+      'PLANTABLEシート(見出し9行目、データ10行目〜)をブラウザ内で読取; ファイルは外部送信しない。保存するのは集計結果と充足率履歴のみ。',
+      'APIC工場 = 旧AP1A/AP1B/AP1Cを統合。能力 30ライン × 32人 = 960人; 小ロット = 16人; ABは A・B 両方を占有; 並行オーダーは重複計上しない。',
+      '網掛け行(QTY網掛け) = 大ラインの2行目: 数量・標準時間・費用に加算せず、ライン占有のみ計上。',
+      'SMS品: 品番/契約/アイテムにSMS、またはコメントにSMS / 展示会サンプル / 展示会投入(「SMSサンプル対応」除く)、数量 ≤500。',
+      'ETD差 = 工場ETD − 計画ETD(マイナス = 遅れ): 重大 ≤ −30、高 −29…−8、注意 −7…−1。',
+      '受注進行表: 確定(推定) = 縫製開始済み or 資材OK(生地OK・資材OK)。2026/11/09版の受注進行表と照合: 月次差 < 3%。',
+      '人件費 46.29 USD/人日(元ファイルAT5); 目標稼働率90%; 期間は基準日に応じてスライド。',
+    ];
+  }
   function tabData() {
     const V = st.V, L = T(), vi = st.lang === 'vi', d = V.dq, c = V.counts;
     const issues = vi ? [
@@ -284,23 +304,7 @@
       ['サンプル段階コード多様', `${d.stages}種類`, '1st → SMS → PPS → BULKに統一。'],
       ['加工単価の異常値', `${d.upcBad}行 > 200 USD/pcs`, 'サンプルと量産を分ける。'],
     ];
-    const method = vi ? [
-      'Đọc sheet PLANTABLE (header dòng 9, dữ liệu từ dòng 10) ngay trong trình duyệt; file không được gửi đi đâu. Trang chỉ lưu báo cáo tóm tắt và lịch sử độ phủ.',
-      'Xưởng APIC = gộp AP1A/AP1B/AP1C. Công suất 30 line × 32 CN = 960 CN; line nhỏ 小ロット = 16 CN; đơn AB chiếm cả A và B; không cộng trùng khi nhiều đơn chạy song song.',
-      'Dòng chấm (QTY nền chấm) = dòng thứ 2 của chuyền lớn: không cộng SL, giờ chuẩn, chi phí; vẫn tính chiếm line.',
-      'Hàng SMS: style/hợp đồng/item chứa SMS hoặc ghi chú SMS / 展示会サンプル / 展示会投入 (trừ “SMSサンプル対応”), SL ≤500.',
-      'Lệch ETD = 工場ETD − ETD kế hoạch (âm = trễ): Nghiêm trọng ≤ −30, Cao −29…−8, Theo dõi −7…−1.',
-      '受注進行表: đã chốt (ước tính) = đã bắt đầu may hoặc NVL OK (生地 OK & 資材 OK). Đã đối chiếu với 受注進行表 bản 09/11/2026: độ phủ lệch < 3%/tháng.',
-      'Chi phí nhân công 46,29 USD/công-ngày (tham số AT5 của file gốc); mục tiêu tải 90%; các khoảng thời gian trượt theo ngày tham chiếu.',
-    ] : [
-      'PLANTABLEシート(見出し9行目、データ10行目〜)をブラウザ内で読取; ファイルは外部送信しない。保存するのは集計結果と充足率履歴のみ。',
-      'APIC工場 = 旧AP1A/AP1B/AP1Cを統合。能力 30ライン × 32人 = 960人; 小ロット = 16人; ABは A・B 両方を占有; 並行オーダーは重複計上しない。',
-      '網掛け行(QTY網掛け) = 大ラインの2行目: 数量・標準時間・費用に加算せず、ライン占有のみ計上。',
-      'SMS品: 品番/契約/アイテムにSMS、またはコメントにSMS / 展示会サンプル / 展示会投入(「SMSサンプル対応」除く)、数量 ≤500。',
-      'ETD差 = 工場ETD − 計画ETD(マイナス = 遅れ): 重大 ≤ −30、高 −29…−8、注意 −7…−1。',
-      '受注進行表: 確定(推定) = 縫製開始済み or 資材OK(生地OK・資材OK)。2026/11/09版の受注進行表と照合: 月次差 < 3%。',
-      '人件費 46.29 USD/人日(元ファイルAT5); 目標稼働率90%; 期間は基準日に応じてスライド。',
-    ];
+    const method = methodNotes();
     return sec(L.dqTitle, tbl([L.issue, L.scale, L.fix], issues)) + sec(L.methodTitle, `<ul class="method">${method.map(m => `<li>${esc(m)}</li>`).join('')}</ul>`);
   }
 
@@ -312,7 +316,8 @@
     const base = calc(lots[0]);
     const rows = lots.map((lot, i) => { const c = calc(lot); return [g.cases[i], N(lot), N(ex.order / lot, 1), N(c.eff, 3), N(c.learn, 1), N(c.mx), N(c.days, 1), N(c.upc, 2), H(usd(c.tot), 'n'), H(usd(c.tot - base.tot), 'n ' + (c.tot - base.tot > 0 ? 'neg' : '')), H(spct(c.tot / base.tot - 1), 'n ' + (c.tot - base.tot > 0 ? 'neg' : ''))]; });
     const inp = (id, lab, v) => `<label for="${id}">${esc(lab)}</label><input id="${id}" class="sel" type="number" min="1" value="${v}">`;
-    const terms = G.terms.map(t => vi ? [H(`<b>${esc(t[0])}</b>`), t[1], t[2], t[4], t[6]] : [H(`<b>${esc(t[1])}</b>`), t[0], t[3], t[5], t[6]]);
+    const where = s => (vi ? s : String(s).replace(/Phương pháp/g, '前提・定義')); // cột "Xem sheet" ghi tên sheet bản Python
+    const terms = G.terms.map(t => vi ? [H(`<b>${esc(t[0])}</b>`), t[1], t[2], t[4], t[6]] : [H(`<b>${esc(t[1])}</b>`), t[0], t[3], t[5], where(t[6])]);
     return sec(g.what, `<ol class="find">${G.giai.map(p => `<li>${esc(vi ? p[0] : p[1])}</li>`).join('')}</ol>`) +
       sec(g.ex, `<div class="cmpsel">${inp('exSam', g.sam, ex.sam)}${inp('exCn', g.cn, ex.cn)}${inp('exOrd', g.order, ex.order)}</div>` + tbl(g.head, rows), g.exNote) +
       sec(g.table, tbl(g.cols, terms));
@@ -430,6 +435,7 @@
         return s;
       };
       const clean = s => String(s).replace(/\s+/g, ' ').trim();
+      const blank = s => (st.lang === 'ja' && s === '(trống)' ? '(空欄)' : s); // brand trống
       const BLOCK = /^(DIV|SECTION|TABLE|OL|UL|P|H1|H2|H3|CANVAS)$/;
 
       function sheetFor(title) {
@@ -474,7 +480,7 @@
         const r0 = S.r;
         for (const tr of t.querySelectorAll('tbody tr')) {
           [...tr.children].forEach((td, i) => {
-            const v = clean(txt(td)), c = S.ws.getCell(S.r, i + 1), cls = td.className || '';
+            const v = blank(clean(txt(td))), c = S.ws.getCell(S.r, i + 1), cls = td.className || '';
             const n = /\bn\b/.test(cls) || /^[+-]?[\d.,]+%?$/.test(v) ? num(v) : null;
             c.value = n ? n.v : v; if (n) c.numFmt = n.f; c.border = BOX;
             c.font = ft({ size: dense ? 8 : 10, bold: !!td.querySelector('b') || /lv-crit|g-crit|j-ss|j-fw|j-sms/.test(cls), color: { argb: /\bneg\b|j-tent|lv-crit|g-crit/.test(cls) ? 'FFD03B3B' : /\bpos\b/.test(cls) ? 'FF0CA30C' : 'FF1F1F1F' } });
@@ -541,7 +547,7 @@
           const day = d => (typeof d === 'number' && d > 16000 && d < 40000 ? new Date(d * PE.DAY) : d);
           const YES = st.lang === 'vi' ? 'Có' : '有';
           for (const x of V.rows) {
-            const rw = ws.addRow([x[0], L.dataKinds[x[1]] || x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9] ? 'Y' : null, x[10], x[11], x[12], x[13], x[14], x[15], x[16],
+            const rw = ws.addRow([x[0], L.dataKinds[x[1]] || x[1], x[2], x[3], x[4], x[5], x[6], blank(x[7]), x[8], x[9] ? 'Y' : null, x[10], x[11], x[12], x[13], x[14], x[15], x[16],
               D(x[17]), D(x[18]), D(x[19]), D(x[20]), x[21], D(x[22]), day(x[23]), x[24], day(x[25]), day(x[26]), x[27], x[28], x[29], x[30], x[31], x[32], x[33],
               x[34] == null ? null : L.lotBands[x[34]], x[35], x[36] ? YES : null, x[37] ? [...String(x[37])].map(i => L.dataDq[+i]).join('; ') : null, x[38] ? 'Y' : null, x[39], x[40],
               x[41] == null ? null : L.samBands[x[41]], x[42] == null ? null : L.dayBands[x[42]]]);
@@ -556,6 +562,32 @@
         }
         const wd = [7, 9, 7, 7, 5, 6, 6, 16, 14, 5, 12, 14, 26, 9, 10, 9, 10, 11, 11, 11, 11, 8, 11, 11, 9, 11, 11, 9, 9, 9, 9, 11, 11, 11, 11, 8, 8, 30, 8, 8, 8, 16, 12];
         wd.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+      }
+      // ---- sheet Phương pháp
+      {
+        const M = L.method, ws = wb.addWorksheet(sheetName(st.lang === 'vi' ? 'Phương pháp' : '前提・定義'), { views: [{ showGridLines: false }] });
+        ws.getColumn(1).width = 40; ws.getColumn(2).width = 16; ws.getColumn(3).width = 70; ws.getColumn(4).width = 40;
+        let r = 1;
+        const put = (c, v, o = {}) => { const x = ws.getCell(r, c); x.value = v; x.font = ft(o.font || {}); if (o.fmt) x.numFmt = o.fmt; if (o.fill) x.fill = fill(o.fill); if (o.box) x.border = BOX; x.alignment = { wrapText: !o.nowrap, vertical: 'top', horizontal: o.h }; return x; };
+        const head = cols => { cols.forEach((h, i) => put(i + 1, h, { font: { bold: true, color: { argb: 'FFFFFFFF' } }, fill: 'FF1C5CAB', box: true })); r++; };
+        const sect = s => { r++; put(1, s, { nowrap: true, font: { bold: true, size: 12, color: { argb: 'FF1C5CAB' } } }); r++; };
+        const hgt = (...txts) => { ws.getRow(r).height = Math.max(15, 14 * Math.max(...txts.map(([s, w]) => Math.ceil(String(s || '').length * (st.lang === 'ja' ? 1.9 : 1.05) / w)))); };
+        put(1, M.title, { nowrap: true, font: { bold: true, size: 15, color: { argb: 'FF1C5CAB' } } }); r++;
+        put(1, M.sub, { nowrap: true, font: { italic: true, size: 9, color: { argb: 'FF52514E' } } }); r++;
+        sect(M.secParam); head(M.hParam);
+        const fmts = { '960': '#,##0', '-30': '0', '-8': '0', '300': '#,##0', '0.9': '0%' };
+        for (const [lab, val, note] of M.params) {
+          const isRef = val === 'ref', v = isRef ? new Date(V.ref * PE.DAY) : Number(val);
+          put(1, lab, { font: { bold: true }, box: true });
+          put(2, v, { font: { bold: true, color: { argb: 'FF0000FF' } }, fmt: isRef ? (st.lang === 'vi' ? 'dd/mm/yyyy' : 'yyyy/mm/dd') : (fmts[val] || '0.00'), box: true, h: 'right' });
+          const n = note.replace('{snap}', dt(V.snap)).replace('{ref}', dt(V.ref)); put(3, n, { box: true }); hgt([lab, 40], [n, 70]); r++;
+        }
+        sect(M.secCols); head(M.hCols);
+        for (const [a, b, c] of M.cols) { put(1, a, { box: true }); put(2, b, { box: true, h: 'center' }); put(3, c, { box: true }); hgt([a, 40], [c, 70]); r++; }
+        sect(M.secDef); head(M.hDef.concat(['']));
+        for (const [a, b] of M.defs) { put(1, a, { font: { bold: true }, box: true }); const x = put(2, b, { box: true }); ws.mergeCells(r, 2, r, 3); hgt([a, 40], [b, 86]); r++; }
+        sect(M.secRule);
+        for (const s of methodNotes()) { put(1, '• ' + s); ws.mergeCells(r, 1, r, 3); hgt([s, 126]); r++; }
       }
       const buf = await wb.xlsx.writeBuffer();
       await st.dl.save({ filename: `${st.lang === 'vi' ? 'Bao_cao_dieu_hanh' : 'Keiei_Report'}_${PE.iso(V.ref)}.xlsx`, data: new Blob([buf]) });
