@@ -391,53 +391,158 @@
   }
 
   // ------------------------------------------------------------ Excel
+  // Xuất đầy đủ: mỗi tab của trang = 1 sheet (KPI, nhận xét, khuyến nghị, mọi bảng, biểu đồ dạng ảnh).
   async function exportExcel() {
     const L = T(), V = st.V; if (!V || !st.dl) return;
     if (!window.ExcelJS) { status(L.excelLib, 'warn'); return; }
     status(L.excelBusy);
+    const keep = { tab: st.tab, rf: st.riskFilter, rq: st.riskQ, theme: document.documentElement.getAttribute('data-theme') };
     try {
       const wb = new window.ExcelJS.Workbook(); wb.creator = 'APIC report';
-      const font = { name: st.lang === 'vi' ? 'Arial' : 'Meiryo UI', size: 10 };
-      // Excel cấm * ? : \ / [ ] trong tên sheet, tối đa 31 ký tự, không trùng tên
+      const FONT = st.lang === 'vi' ? 'Arial' : 'Meiryo UI';
+      const ft = (o = {}) => Object.assign({ name: FONT, size: 10 }, o);
+      const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+      const BOX = { top: { style: 'thin', color: { argb: 'FFD0D7E2' } }, bottom: { style: 'thin', color: { argb: 'FFD0D7E2' } }, left: { style: 'thin', color: { argb: 'FFD0D7E2' } }, right: { style: 'thin', color: { argb: 'FFD0D7E2' } } };
+      const KIND = { good: 'FFCFEFCF', warning: 'FFFCE3B0', serious: 'FFF9D3C2', critical: 'FFF6C9C9' };
+      const CLS = [[/\b(bad|lv-crit|lv-high|g-crit)\b/, 'FFF6C9C9'], [/\b(warn|lv-watch|lv-nofac|g-high)\b/, 'FFFCE3B0'], [/\b(g-ok|j-ss)\b/, 'FFDCE9F9'], [/\bj-fw\b/, 'FFD9F2D9'], [/\b(g-sms|j-sms)\b/, 'FFE4DEF7'], [/\bj-ot\b/, 'FFE5E5E5']];
       const used = new Set();
-      const sheetName = name => {
+      const sheetName = name => { // Excel cấm * ? : \ / [ ] trong tên sheet, tối đa 31 ký tự, không trùng
         const base = String(name).replace(/[*?:\\/\[\]]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Sheet';
         let n = base, k = 2; while (used.has(n.toLowerCase())) { const sfx = ' (' + k++ + ')'; n = base.slice(0, 31 - sfx.length) + sfx; }
         used.add(n.toLowerCase()); return n;
       };
-      const addSheet = (name, head, rows, widths) => {
-        const ws = wb.addWorksheet(sheetName(name)); ws.addRow(head);
-        ws.getRow(1).eachCell(c => { c.font = Object.assign({}, font, { bold: true, color: { argb: 'FFFFFFFF' } }); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1C5CAB' } }; c.alignment = { wrapText: true, vertical: 'middle' }; });
-        for (const r of rows) ws.addRow(r).eachCell(c => { c.font = font; });
-        ws.columns.forEach((col, i) => { col.width = (widths && widths[i]) || 14; }); ws.views = [{ state: 'frozen', ySplit: 1 }]; return ws;
+      // số theo định dạng trang (vi: 1.234,5 | ja: 1,234.5) -> số thật + định dạng Excel
+      const num = txt => {
+        let s = String(txt).trim(); if (!s || s === '–') return null;
+        let kind = 'n'; if (s.endsWith('%')) { kind = 'p'; s = s.slice(0, -1); } else if (s.startsWith('$')) { kind = 'u'; s = s.slice(1); }
+        if (!/^[+-]?[\d.,]+$/.test(s)) return null;
+        s = st.lang === 'vi' ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+        const v = Number(s); if (!isNum(v)) return null;
+        const dec = (s.split('.')[1] || '').length, plain = /^[+-]?\d+$/.test(String(txt).trim());
+        if (kind === 'n' && plain) return { v, f: '0' }; // năm, số line, mã… giữ nguyên không chèn dấu nghìn
+        return kind === 'p' ? { v: v / 100, f: dec ? '0.' + '0'.repeat(dec) + '%' : '0%' } : kind === 'u' ? { v, f: '"$"#,##0' } : { v, f: dec ? '#,##0.' + '0'.repeat(dec) : '#,##0' };
       };
-      const D = d => (d == null ? null : new Date(d * PE.DAY));
-      const { F, A } = texts();
-      const s1 = addSheet(L.tabs.overview, [L.findings, L.note], F.map(f => [f[0], f[1]]), [30, 140]); s1.getColumn(2).alignment = { wrapText: true };
-      addSheet(L.actions, ['', L.note, L.owner, L.deadline], A, [34, 90, 22, 14]);
-      addSheet(L.seasonTable, [L.season, L.rowsN, L.styles, L.qty, L.dPrev, L.dYoy, L.stdH, L.samMin, L.cost, L.upc, L.split, L.splitPct, L.lotMed, L.bespoke], V.season.map(x => [x.season, x.n, x.styles, x.qty, x.dPrev, x.dYoy, x.h, x.sam, x.c2, x.upc, x.split, x.splitPct, x.lotMed, x.bespoke]));
-      addSheet(L.byBrand, [L.brand, ...V.seasons], V.brandTotal.map(b => [b.brand, ...V.seasons.map(s => (V.brandSeason[b.brand] || {})[s] || 0)]), [20]);
-      addSheet(L.capacity, [L.month, L.wd, L.capacity, L.occ, L.util, L.qty, L.stdH, L.starts], V.cap.map(c => [ml(c.mi), c.wd, c.cap, c.occ, c.util, Math.round(c.qty), Math.round(c.h), c.starts]));
-      const ms = []; for (let mi = V.m0; mi <= V.m0 + 7; mi++) ms.push(ml(mi));
-      addSheet(L.heatTitle, [L.line, ...ms, L.orders, L.qty, L.freeFrom, L.smallLines], V.heat.map(h => [h.line, ...h.cells, h.n, h.qty, D(h.freeFrom), h.small.join(', ')]), [8]);
-      const J = V.juchu;
-      addSheet('受注進行表 ' + L.month, [L.month, L.wd, L.capacity, L.conf, L.tent, L.empty, L.confShare, L.totShare], J.mon.map(m => [ml(m.mi), m.wd, m.cap, m.conf, m.tot - m.conf, Math.max(m.cap - m.tot, 0), m.conf / m.cap, m.tot / m.cap]));
-      const gws = wb.addWorksheet(sheetName('受注進行表')); gws.addRow([L.line, ...J.per.map(p => p[2])]); gws.getRow(1).font = Object.assign({}, font, { bold: true });
-      for (let ln = 1; ln <= 15; ln++) for (const h of ['A', 'B']) { const row = gws.addRow([ln + h, ...J.per.map((p, j) => { const c = J.grid[`${ln}|${h}|${j}`]; return c ? c.lab + (c.small ? '*' : '') : ''; })]);
-        J.per.forEach((p, j) => { const c = J.grid[`${ln}|${h}|${j}`]; if (!c) return; const cell = row.getCell(j + 2); cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c.lab.includes('_SMS') ? 'FFE4DEF7' : c.lab[0] === 'S' ? 'FFDCE9F9' : 'FFD9F2D9' } }; cell.font = Object.assign({}, font, { size: 8, color: { argb: c.tent ? 'FFD03B3B' : 'FF1F1F1F' }, bold: true }); }); }
-      gws.columns.forEach((c, i) => { c.width = i ? 12 : 8; });
-      addSheet(L.trend, [L.snapDate, L.source, wl(J.w1), wl(J.w1) + ' ' + L.conf, wl(J.w2), wl(J.w2) + ' ' + L.conf], trendRows().map(x => [x.date, x.src, x.t1, x.c1, x.t2, x.c2]));
-      addSheet(L.riskTitle, [L.line, L.season, L.brand, L.style, L.item, L.qty, L.start, L.end, L.etdPlan, L.facEtd, L.gap, 'ETD', 'NVL', L.valueUsd, L.comment], V.risk.map(x => [`${x.l}${x.p || ''}`, x.s, x.b, x.st, x.it, x.q, D(x.a), D(x.e), D(x.ep), D(x.fe), x.g, L.lv[x.lv], L.mat[x.mt], x.v, x.c]));
-      addSheet(L.readyTitle, [L.line, L.style, L.brand, L.qty, L.start, L.end, 'NVL', L.facEtd, 'ETD', L.readyY], V.ready.map(x => [`${x.l}${x.p || ''}`, x.st, x.b, x.q, D(x.a), D(x.e), L.mat[x.nvl], D(x.fe), L.lv[x.etd], x.ok ? L.readyY : x.blk.map(b => L.blk[b]).join(' · ')]));
-      addSheet(L.ganttTitle, [L.line, ...V.weeks.map(w => dt(w))], V.gantt.map(g => [g.line, ...g.cells.map(c => (c ? c.text : ''))]), [8]);
+      const txt = el => {
+        if (!el) return '';
+        if (el.tagName === 'INPUT') return el.value; if (el.tagName === 'SELECT') return el.options[el.selectedIndex] ? el.options[el.selectedIndex].text : '';
+        let s = ''; for (const n of el.childNodes) s += n.nodeType === 3 ? n.textContent : n.nodeType === 1 ? txt(n) + (/^(BR|DIV|P|LI)$/.test(n.tagName) ? ' ' : '') : '';
+        return s;
+      };
+      const clean = s => String(s).replace(/\s+/g, ' ').trim();
+      const BLOCK = /^(DIV|SECTION|TABLE|OL|UL|P|H1|H2|H3|CANVAS)$/;
+
+      function sheetFor(title) {
+        const ws = wb.addWorksheet(sheetName(title), { views: [{ showGridLines: false }] });
+        const S = { ws, r: 1, maxc: 1, widths: {}, paras: [] };
+        const c = ws.getCell(1, 1); c.value = title; c.font = ft({ bold: true, size: 15, color: { argb: 'FF1C5CAB' } });
+        const m = V.meta || {};
+        const c2 = ws.getCell(2, 1); c2.value = `${L.lastReport}: ${m.file || '?'} · ${L.ref} ${dt(V.ref)} · ${L.fileDate} ${dt(V.snap)}`; c2.font = ft({ italic: true, size: 9, color: { argb: 'FF52514E' } });
+        S.r = 4; return S;
+      }
+      const W = (S, c, len) => { S.widths[c] = Math.max(S.widths[c] || 8, Math.min(len + 2, 48)); S.maxc = Math.max(S.maxc, c); };
+      const para = (S, text, o = {}) => {
+        text = clean(text); if (!text) return;
+        const cell = S.ws.getCell(S.r, 1); cell.value = o.rich ? { richText: o.rich } : text;
+        cell.font = ft(o.font || {}); cell.alignment = { wrapText: true, vertical: 'top' };
+        S.ws.mergeCells(S.r, 1, S.r, 8); S.paras.push([S.r, text.length, (o.font && o.font.size) || 10]); S.r += 1 + (o.gap || 0);
+      };
+      const title = (S, text) => { text = clean(text); if (!text) return; if (S.r > 4) S.r++; const c = S.ws.getCell(S.r, 1); c.value = text; c.font = ft({ bold: true, size: 12, color: { argb: 'FF1C5CAB' } }); S.r++; };
+      function kpiBlock(S, el) {
+        const head = [st.lang === 'vi' ? 'Chỉ số' : '指標', st.lang === 'vi' ? 'Giá trị' : '値', st.lang === 'vi' ? 'So sánh / ghi chú' : '比較 / 備考', st.lang === 'vi' ? 'Đánh giá' : '評価'];
+        head.forEach((h, i) => { const c = S.ws.getCell(S.r, i + 1); c.value = h; c.font = ft({ bold: true, color: { argb: 'FFFFFFFF' } }); c.fill = fill('FF1C5CAB'); c.border = BOX; W(S, i + 1, h.length); });
+        S.r++;
+        for (const k of el.querySelectorAll('.kpi')) {
+          const kind = (k.className.match(/kpi-(\w+)/) || [])[1];
+          const vals = [clean(txt(k.querySelector('.kl'))), clean(txt(k.querySelector('.kv'))), clean(txt(k.querySelector('.kc'))), clean(txt(k.querySelector('.chip')))];
+          vals.forEach((v, i) => {
+            const c = S.ws.getCell(S.r, i + 1), n = i === 1 ? num(v) : null;
+            c.value = n ? n.v : v; if (n) c.numFmt = n.f; c.border = BOX; c.alignment = { vertical: 'top', wrapText: i !== 1 };
+            c.font = ft(i === 1 ? { bold: true, size: 11, color: { argb: 'FF008000' } } : i === 0 ? { bold: true } : {});
+            if (i === 3 && KIND[kind]) { c.fill = fill(KIND[kind]); c.font = ft({ bold: true }); }
+            W(S, i + 1, i === 0 ? 34 : v.length);
+          });
+          S.r++;
+        }
+        S.r++;
+      }
+      function table(S, t) {
+        const heads = [...t.querySelectorAll('thead th')].map(th => clean(txt(th)));
+        const dense = /\b(gantt|jgrid|heatmap)\b/.test(t.className);
+        heads.forEach((h, i) => { const c = S.ws.getCell(S.r, i + 1); c.value = h; c.font = ft({ bold: true, color: { argb: 'FFFFFFFF' }, size: dense ? 9 : 10 }); c.fill = fill('FF1C5CAB'); c.border = BOX; c.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' }; W(S, i + 1, dense ? Math.min(h.length, 12) : Math.min(h.length, 22)); });
+        if (heads.length) { S.ws.getRow(S.r).height = Math.max(18, 13 * Math.ceil(Math.max(...heads.map(h => h.length)) / 18)); S.r++; }
+        const r0 = S.r;
+        for (const tr of t.querySelectorAll('tbody tr')) {
+          [...tr.children].forEach((td, i) => {
+            const v = clean(txt(td)), c = S.ws.getCell(S.r, i + 1), cls = td.className || '';
+            const n = /\bn\b/.test(cls) || /^[+-]?[\d.,]+%?$/.test(v) ? num(v) : null;
+            c.value = n ? n.v : v; if (n) c.numFmt = n.f; c.border = BOX;
+            c.font = ft({ size: dense ? 8 : 10, bold: !!td.querySelector('b') || /lv-crit|g-crit|j-ss|j-fw|j-sms/.test(cls), color: { argb: /\bneg\b|j-tent|lv-crit|g-crit/.test(cls) ? 'FFD03B3B' : /\bpos\b/.test(cls) ? 'FF0CA30C' : 'FF1F1F1F' } });
+            c.alignment = { vertical: 'top', wrapText: !n && v.length > 40, horizontal: dense ? 'center' : undefined };
+            for (const [re, col] of CLS) if (re.test(cls)) { c.fill = fill(col); break; }
+            const h = parseFloat(td.style && td.style.getPropertyValue('--h'));
+            if (isNum(h) && h > 0) { const a = Math.min(h, 1) * 0.55, mix = (x, y) => Math.round(255 - (255 - x) * a).toString(16).padStart(2, '0'); c.fill = fill('FF' + mix(42) + mix(120) + mix(214)); }
+            W(S, i + 1, dense ? Math.min(v.length, 14) : v.length);
+          });
+          S.r++;
+        }
+        if (S.r > r0 && heads.length && !dense) S.ws.autoFilter = S.ws.autoFilter || { from: { row: r0 - 1, column: 1 }, to: { row: S.r - 1, column: heads.length } };
+        S.r++;
+      }
+      function image(S, cv) {
+        let data; try { data = cv.toDataURL('image/png'); } catch (e) { return; }
+        if (!data || data.length < 200) return;
+        const w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height, sc = Math.min(1, 720 / w);
+        const id = wb.addImage({ base64: data, extension: 'png' });
+        S.ws.addImage(id, { tl: { col: 0, row: S.r - 1 }, ext: { width: w * sc, height: h * sc } });
+        S.r += Math.ceil(h * sc / 20) + 1;
+      }
+      function walk(S, el) {
+        for (const ch of el.children) {
+          const tg = ch.tagName, cls = ch.className || '';
+          if (/\bcmpsel\b/.test(cls) || tg === 'SCRIPT' || tg === 'BUTTON') continue;
+          if (/\bkpis\b/.test(cls)) kpiBlock(S, ch);
+          else if (tg === 'H1' || tg === 'H2' || tg === 'H3') title(S, txt(ch));
+          else if (tg === 'TABLE') table(S, ch);
+          else if (tg === 'CANVAS') image(S, ch);
+          else if (tg === 'OL' || tg === 'UL') {
+            for (const li of ch.children) {
+              const b = li.querySelector('b'), bt = b ? clean(txt(b)) : '', all = clean(txt(li));
+              const rest = bt && all.startsWith(bt) ? all.slice(bt.length).trim() : all;
+              para(S, all, bt ? { rich: [{ text: bt + ' ', font: ft({ bold: true }) }, { text: rest, font: ft() }] } : {});
+            }
+            S.r++;
+          } else if (tg === 'P') para(S, txt(ch), /\bnote\b|\bmuted\b/.test(cls) ? { font: { italic: true, size: 9, color: { argb: 'FF52514E' } } } : { font: { size: /\blead\b/.test(el.className) ? 11 : 10 }, gap: /\blead\b/.test(el.className) ? 1 : 0 });
+          else if ([...ch.children].some(x => BLOCK.test(x.tagName) || /\bkpis\b/.test(x.className || ''))) walk(S, ch);
+          else para(S, txt(ch));
+        }
+      }
+      // dựng từng tab rồi chép sang sheet (theme sáng để ảnh biểu đồ dễ đọc trên nền trắng)
+      document.documentElement.setAttribute('data-theme', 'light');
+      st.riskFilter = 'all'; st.riskQ = '';
+      for (const key of Object.keys(TABS)) {
+        st.tab = key; render();
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
+        const S = sheetFor(L.tabs[key]); walk(S, $('#main'));
+        for (let c = 1; c <= Math.max(S.maxc, 8); c++) S.ws.getColumn(c).width = Math.max(S.widths[c] || 10, c === 1 ? 14 : 8);
+        // ô gộp A:H không tự giãn dòng trong Excel -> ước lượng chiều cao theo độ rộng thật
+        let span = 0; for (let c = 1; c <= 8; c++) span += S.ws.getColumn(c).width;
+        const cjk = st.lang === 'ja' ? 1.9 : 1.05;
+        for (const [r, len, size] of S.paras) S.ws.getRow(r).height = Math.max(15, (size + 5) * Math.ceil(len * cjk * size / 10 / Math.max(span, 40)));
+      }
       const buf = await wb.xlsx.writeBuffer();
       await st.dl.save({ filename: `${st.lang === 'vi' ? 'Bao_cao_dieu_hanh' : 'Keiei_Report'}_${PE.iso(V.ref)}.xlsx`, data: new Blob([buf]) });
       status(L.excelDone, 'ok');
     } catch (e) {
       const code = e && e.code;
-      if (code === 'declined') { status(''); return; }
-      const msg = code === 'rate_limited' ? L.excelBusyPrompt : (['unavailable', 'not_granted', 'capability_disabled', 'capability_removed', 'extension_not_enabled'].includes(code) ? L.excelNo : L.excelErr);
-      status(msg + (e && e.message ? ' (' + e.message + ')' : ''), 'warn');
+      if (code === 'declined') status('');
+      else {
+        const msg = code === 'rate_limited' ? L.excelBusyPrompt : (['unavailable', 'not_granted', 'capability_disabled', 'capability_removed', 'extension_not_enabled'].includes(code) ? L.excelNo : L.excelErr);
+        status(msg + (e && e.message ? ' (' + e.message + ')' : ''), 'warn');
+      }
+    } finally {
+      st.tab = keep.tab; st.riskFilter = keep.rf; st.riskQ = keep.rq;
+      if (keep.theme == null) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', keep.theme);
+      render();
     }
   }
 
