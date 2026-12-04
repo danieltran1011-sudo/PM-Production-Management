@@ -95,7 +95,8 @@ Gửi phía Nhật: chọn "日本語のみ" trước khi xuất.
 
 5. CẬP NHẬT BẢN MỚI CỦA CÔNG CỤ / ツールの更新
 --------------------------------------------------------------------------
-1) (Tùy chọn) chép thư mục BaoCaoSanXuat hiện tại sang 99_Archive\BaoCaoSanXuat_YYMMDD.
+1) (Tùy chọn) chép thư mục BaoCaoSanXuat hiện tại sang 99_Archive\BaoCaoSanXuat_YYYYMMDD.
+   Thường không cần: OneDrive đã giữ lịch sử phiên bản (Version history).
 2) Giải nén bản mới ĐÈ LÊN đúng thư mục MR-03 KPI Dashboard\BaoCaoSanXuat.
 3) Mở index.html, bấm Ctrl + F5. Dữ liệu đã nạp vẫn còn.
    Nếu trang báo "file nạp bằng bản trang cũ", kéo thả lại các file được liệt kê.
