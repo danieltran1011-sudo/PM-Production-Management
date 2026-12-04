@@ -70,9 +70,16 @@ Nguyên tắc:
 4) Xuất:
      - "Xuất Excel"          → file tải về Downloads, chuyển vào BaoCaoSanXuat\_Nhap\
      - "Xuất 1 trang PDF"     → Tóm tắt điều hành 1 trang A4 (mục Tóm tắt điều hành)
-5) Bản ĐÃ GỬI đi mới chép sang:
+   Tên file tự đặt theo quy tắc [Topic]_[Xưởng]_[YYYYMM]_[Ngôn ngữ]:
+     ProductionReport_APIC_202611_JP.xlsx      (cả 2 xưởng, chỉ tiếng Nhật)
+     ProductionReport_APIC1A_202611_VN-JP.xlsx (lọc APIC1A, song ngữ)
+     ProductionReport_APIC-TI_202611_VN.xlsx   (lọc hàng TI, chỉ tiếng Việt)
+     ExecSummary_APIC_202611_JP.pdf            (Tóm tắt điều hành)
+   Không thêm Final/New/Copy vào tên. Xuất lại cùng tháng thì thay file cũ trong _Nhap.
+5) Bản ĐÃ GỬI đi mới chép sang (giữ nguyên tên file):
      MR-02 Monthly\YYYY\YYMM\   (vd. MR-02 Monthly\2026\2611\)
      MR-01 Weekly\YYYY\         (báo cáo theo tuần)
+   Nếu phải sửa và gửi lại bản đã gửi: thêm _v2, _v3 vào cuối tên, không ghi đè bản đã gửi.
 6) Dọn 00_INBOX.
 
 

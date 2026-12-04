@@ -1892,7 +1892,7 @@ details.filelist > summary { cursor: pointer; font-weight: 600; font-size: 14px;
       var pw = 297, ph = 210, mg = 8, w = pw - 2 * mg, h = canvas.height * w / canvas.width;
       if (h > ph - 2 * mg) { h = ph - 2 * mg; w = canvas.width * h / canvas.height; }
       pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', (pw - w) / 2, mg, w, h);
-      var data = pdf.output('arraybuffer'), name = 'Tom-tat-dieu-hanh-' + state.month + '.pdf';
+      var data = pdf.output('arraybuffer'), name = outName('ExecSummary', 'pdf');
       await saveBinary(name, data, 'application/pdf', msg);
     } catch (e) { $('exPrint') && $('exPrint').classList.remove('ex-printing'); msg('Không tạo được PDF: ' + (e && e.message ? e.message : e), true); }
   }
@@ -3157,10 +3157,17 @@ details.filelist > summary { cursor: pointer; font-weight: 600; font-size: 14px;
     var ei = wb.SheetNames.indexOf('Tom tat dieu hanh');
     if (ei > 0) { wb.SheetNames.splice(ei, 1); wb.SheetNames.unshift('Tom tat dieu hanh'); }
     specs.forEach(function (sp) { sp.selected = sp.name === 'Tom tat dieu hanh'; });
-    return saveWorkbook(wb, 'Bao-cao-san-xuat-' + state.month + '.xlsx', chartSets, specs);
+    return saveWorkbook(wb, outName('ProductionReport', 'xlsx'), chartSets, specs);
   }
 
   // Lưu file: trên claude.ai dùng khả năng "downloads" (người xem xác nhận), mở trên máy thì tải thẳng
+  // Tên file theo quy tắc OneDrive: [Topic]_[Xưởng]_[YYYYMM]_[Ngôn ngữ].ext
+  function outName(topic, ext) {
+    var who = (state.factory || 'APIC').replace(/[^A-Za-z0-9-]+/g, '');
+    if (state.owner) who += '-' + state.owner;
+    var lang = state.lang === 'ja' ? 'JP' : state.lang === 'vi' ? 'VN' : 'VN-JP';
+    return topic + '_' + who + '_' + String(state.month || '').replace('-', '') + '_' + lang + '.' + ext;
+  }
   async function saveWorkbook(wb, filename, charts, specs) {
     var data = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }), chartNote = '';
     // Màu, viền, định dạng số cho các bảng
