@@ -305,7 +305,7 @@ details.filelist > summary { cursor: pointer; font-weight: 600; font-size: 14px;
 
   <section class="panel" id="bo-loc" hidden>
     <div class="filters">
-      <div class="field"><label for="fMonth">Tháng báo cáo</label><select id="fMonth"></select></div>
+      <div class="field"><label for="fMonth">Tháng báo cáo</label><select id="fMonth"></select><div id="fMonthHint" class="warn" style="font-size:12px;margin-top:4px" hidden></div></div>
       <div class="field"><label for="fFactory">Xưởng</label><select id="fFactory"></select></div>
       <div class="field"><label for="fOwner">Nhóm hàng</label><select id="fOwner"><option value="">Tất cả (TI + APIC)</option><option value="TI">Hàng của TI</option><option value="APIC">Hàng APIC tự bán</option></select></div>
       <div class="field"><label for="fBrand">Nhãn hàng</label><select id="fBrand"></select></div>
@@ -721,6 +721,7 @@ details.filelist > summary { cursor: pointer; font-weight: 600; font-size: 14px;
         errs.push(file.name + ': ' + (e && e.message ? e.message : e));
       }
     }
+    if (ok) { state.followLatest = true; saveSettings(); }
     setStatus((ok ? 'Đã thêm ' + ok + ' file.' : '') + (errs.length ? ' Lỗi: ' + errs.join(' · ') : ''), errs.length > 0 && !ok, (ok ? ok + '件のファイルを追加しました。' : '') + (errs.length ? ' エラー：' + errs.join('・') : ''));
     rebuild();
   }
@@ -929,9 +930,16 @@ details.filelist > summary { cursor: pointer; font-weight: 600; font-size: 14px;
     fSel.innerHTML = '<option value="">Tất cả xưởng</option>' + ds.factories.map(function (f) { return '<option' + (f === state.factory ? ' selected' : '') + '>' + esc(f) + '</option>'; }).join('');
     // Tháng: mặc định tháng chốt gần nhất
     var months = ds.months.slice().reverse();
-    if (months.indexOf(state.month) < 0) {
-      state.month = months.filter(function (m) { return scopeMeta(m) === 'chot'; })[0] || months.filter(function (m) { return scopeMeta(m) === 'dang'; })[0] || months[0];
-    }
+    var latest = months.filter(function (m) { return scopeMeta(m) === 'chot'; })[0] || months.filter(function (m) { return scopeMeta(m) === 'dang'; })[0] || months[0];
+    state.latestMonth = latest;
+    // Có file tháng mới: tự chuyển sang tháng chốt mới nhất (trừ khi người dùng đã tự chọn tháng cũ để xem)
+    if (months.indexOf(state.month) < 0 || (state.followLatest !== false && state.month < latest)) state.month = latest;
+    var hint = $('fMonthHint');
+    if (latest && state.month < latest) {
+      hint.hidden = false;
+      var jm = function (m) { return R.monthLabel(m).split('/').reverse().join('年') + '月'; };
+      hint.innerHTML = '<small style="font-size:inherit" data-jt="表示中：' + jm(state.month) + '。最新の確定月は' + jm(latest) + 'です。">Đang xem ' + R.monthLabel(state.month) + '; tháng chốt mới nhất là ' + R.monthLabel(latest) + '.</small> <button type="button" class="link" id="btnLatest" data-jt="' + jm(latest) + 'へ切替">Chuyển sang ' + R.monthLabel(latest) + '</button>';
+    } else { hint.hidden = true; hint.innerHTML = ''; }
     $('fMonth').innerHTML = months.map(function (m) {
       return '<option value="' + m + '"' + (m === state.month ? ' selected' : '') + '>' + R.monthLabel(m) + ' · ' + STATUS[scopeMeta(m)] + '</option>';
     }).join('');
@@ -1234,9 +1242,9 @@ details.filelist > summary { cursor: pointer; font-weight: 600; font-size: 14px;
     if (!vals.length) { el.innerHTML = title + '<div class="muted" style="font-size:12px;padding:18px 0">Chưa có số liệu.</div>'; return; }
     var W = Math.max(260, el.clientWidth - 24 || 320), H = sp.height || 160, padL = 44, padR = 8, padT = 8, padB = 22;
     if (sp.type === 'stack') {
-      vals = sp.labels.map(function (_, i) { return sp.series.reduce(function (a, s) { return a + (s.values[i] > 0 ? s.values[i] : 0); }, 0); });
+      vals = sp.labels.map(function (_, i) { return sp.series.reduce(function (a, s) { return a + (s.values[i] > 0 && isFinite(s.values[i]) ? s.values[i] : 0); }, 0); });
     }
-    if (sp.ref) vals.push(sp.ref.value);
+    if (sp.ref && isFinite(sp.ref.value)) vals.push(sp.ref.value);
     var max = Math.max.apply(null, vals), min = Math.min.apply(null, vals);
     var lo = sp.type === 'bar' || sp.type === 'stack' || sp.zero ? 0 : min - (max - min) * 0.15;
     if (lo < 0 && min >= 0) lo = 0;
@@ -1248,7 +1256,8 @@ details.filelist > summary { cursor: pointer; font-weight: 600; font-size: 14px;
     var n = sp.labels.length, gw = (W - padL - padR) / n;
     var af = sp.axisFmt || smartAxis;
     var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" height="' + H + '" role="img" aria-label="' + esc(sp.title) + '">';
-    for (var t = lo; t <= hi + step / 1e6; t += step) {
+    if (!(step > 0) || !isFinite(lo) || !isFinite(hi) || (hi - lo) / step > 40) { step = (hi - lo) / 4 || 1; }
+    for (var t = lo, gi = 0; t <= hi + step / 1e6 && gi < 41; t += step, gi++) {
       svg += '<line class="gridl" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y(t) + '" y2="' + y(t) + '"/><text class="axis" x="' + (padL - 5) + '" y="' + (y(t) + 3.5) + '" text-anchor="end">' + af(t) + '</text>';
     }
     if (sp.ref) svg += '<line class="refl" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y(sp.ref.value) + '" y2="' + y(sp.ref.value) + '"/>' +
@@ -3413,12 +3422,17 @@ details.filelist > summary { cursor: pointer; font-weight: 600; font-size: 14px;
   $('btnExport').addEventListener('click', onExport);
   $('btnExport2').addEventListener('click', onExport);
 
-  function onFilter() {
+  function onFilter(e) {
+    if (e && e.target && e.target.id === 'fMonth') state.followLatest = !state.latestMonth || $('fMonth').value >= state.latestMonth;
     state.month = $('fMonth').value; state.factory = $('fFactory').value; state.brand = $('fBrand').value; state.owner = $('fOwner').value;
     state.startMonth = +$('fFy').value || 4;
     saveSettings(); fillFilters(); render(); renderFiles();
   }
   ['fMonth', 'fFactory', 'fBrand', 'fFy', 'fOwner'].forEach(function (id) { $(id).addEventListener('change', onFilter); });
+  $('fMonthHint').addEventListener('click', function (e) {
+    if (!e.target.closest('#btnLatest')) return;
+    state.followLatest = true; state.month = state.latestMonth; saveSettings(); fillFilters(); render(); renderFiles();
+  });
   $('btnTi').addEventListener('click', function () { state.tiText = $('tiBrands').value; saveSettings(); rebuild(); });
   $('btnTiReset').addEventListener('click', function () { state.tiText = null; saveSettings(); rebuild(); });
   $('btnAliases').addEventListener('click', function () { state.aliasText = $('aliases').value; saveSettings(); rebuild(); });
