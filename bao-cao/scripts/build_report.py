@@ -23,7 +23,12 @@ def hw(p,h):
     p=str(p) if isinstance(p,str) else ''
     if p.startswith('AB') or p in ('','SPL'): return 0.5
     return 1.0 if p.startswith(h) else 0.0
-ORDER=['23SS','23FW','24SS','24FW','25SS','25FW','26SS','26FW','27SS','27FW']
+import re as _re
+_sord=lambda s: int(s[:2])*2+(s[2:]=='FW')
+_sname=lambda k: f'{k//2:02d}{"FW" if k%2 else "SS"}'
+_isS=lambda s: isinstance(s,str) and bool(_re.match(r'^\d\d(SS|FW)$',s))
+ORDER=sorted({s for s in o.season.dropna().unique() if _isS(s)},key=_sord)
+OLD_CUT=f'{(REF.year-2001)%100:02d}FW'   # mùa cũ hơn năm trước (vd REF 2026 -> đến 25FW)
 
 # ---------- flags ----------
 def stale(r):
@@ -31,7 +36,7 @@ def stale(r):
     y=2000+int(r.season[:2]); lim=pd.Timestamp(f'{y}-06-30') if r.season.endswith('SS') else pd.Timestamp(f'{y}-12-31')
     return r.start>lim
 o['late_season']=o.apply(stale,axis=1)
-o['stale']=o.late_season&o.season.isin(['23SS','23FW','24SS','24FW','25SS','25FW'])
+o['stale']=o.late_season&o.season.map(lambda s: _isS(s) and _sord(s)<=_sord(OLD_CUT))
 o['chk_season']=o.late_season&~o.stale
 o['gap']=o.etd_gap.where(o.etd_gap.abs()<365)
 o['gap_bad']=o.etd_gap.notna()&o.gap.isna()
@@ -75,23 +80,48 @@ def _wdays(s,e):
     if pd.isna(s) or pd.isna(e) or e<s or (e-s).days>200: return 0
     return int(sum(1 for d in pd.date_range(s,e) if d.dayofweek<6))
 O_SMS['cd']=[(w if pd.notna(w) else 0)*_wdays(s,e) for w,s,e in zip(O_SMS.workers,O_SMS.start,O_SMS.end)]
+# ---------- Mốc tự trượt theo ngày tham chiếu ----------
+_cnt=o.groupby('season').size()
+BIG=[s for s in ORDER if _cnt.get(s,0)>=100]
+CUR=BIG[-1]; PREV=_sname(_sord(CUR)-1); YOY=_sname(_sord(CUR)-2); NEXT=_sname(_sord(CUR)+1)
+FY=[y for y in sorted({s[:2] for s in ORDER}) if _cnt.get(y+'SS',0)>=100 and _cnt.get(y+'FW',0)>=100]
+YR4=FY[-4:]
+m0=REF.to_period('M'); MP=(m0-10,m0-1); MN=(m0,m0+2); MX=m0+3; MF=(m0+4,m0+7)
+_TET={2025:'2025-01-29',2026:'2026-02-17',2027:'2027-02-06',2028:'2028-01-26',2029:'2029-02-13',2030:'2030-02-03',2031:'2031-01-23'}
+TETD=next((pd.Timestamp(d) for d in _TET.values() if m0<=pd.Timestamp(d).to_period('M')<=m0+7),None)
+LIM=(m0+4).start_time+pd.Timedelta(days=14)
+D14=REF+pd.Timedelta(days=14); D30=REF+pd.Timedelta(days=30)
+W0=REF+pd.Timedelta(days=(7-REF.weekday())%7)
+vm=lambda p: f'T{p.month}/{p.year}'
+jm=lambda p: f'{p.year}年{p.month}月'
+vr=lambda a,b: f'T{a.month}–T{b.month}/{a.year}' if a.year==b.year else f'T{a.month}/{a.year}–T{b.month}/{b.year}'
+jr=lambda a,b: f'{a.year}年{a.month}–{b.month}月' if a.year==b.year else f'{a.year}年{a.month}月–{b.year}年{b.month}月'
+vd=lambda ts: f'{ts:%d/%m/%Y}'
+jd=lambda ts: f'{ts:%Y/%m/%d}'
+_wk=lambda ts: ts.isocalendar()[1]
+DYN={}
+def TJ(vi,ja):
+    DYN[vi]=ja; return vi
 # ---------- K: số liệu dùng trong văn bản ----------
 _sq=o.groupby('season').qty.sum()
 K={}
-K['y24']=_sq['24SS']+_sq['24FW']; K['y25']=_sq['25SS']+_sq['25FW']; K['y26']=_sq['26SS']+_sq['26FW']
-K['g25']=K['y25']/K['y24']-1; K['g26']=K['y26']/K['y25']-1; K['s27']=_sq['27SS']; K['g27']=_sq['27SS']/_sq['26SS']-1
-K['s27fw']=_sq['27FW']; K['s26fw']=_sq['26FW']
+K['Y']=[(2000+int(y),float(_sq.get(y+'SS',0)+_sq.get(y+'FW',0))) for y in YR4]
+K['scur']=_sq[CUR]; K['gcur']=_sq[CUR]/_sq.get(YOY,np.nan)-1; K['gprev']=_sq[CUR]/_sq.get(PREV,np.nan)-1
+K['snext']=float(_sq.get(NEXT,0)); K['snext_yoy']=float(_sq.get(PREV,0))
 _sh=lambda d: (d.qty*d.sam/3600).sum()
-K['h_lo']=min(_sh(o[o.season.isin([f'{y}SS',f'{y}FW'])]) for y in ('23','24','25','26'))/1e6
-K['h_hi']=max(_sh(o[o.season.isin([f'{y}SS',f'{y}FW'])]) for y in ('23','24','25','26'))/1e6
-_samS=[_sh(o[o.season==s])*3600/o[(o.season==s)&o.sam.notna()].qty.sum() for s in ORDER[:9]]
-K['samFW_lo']=min(_samS[1::2]); K['samFW_hi']=max(_samS[1::2]); K['samSS_lo']=min(_samS[0::2]); K['samSS_hi']=max(_samS[0::2])
+_yh=[_sh(o[o.season.isin([f'{y}SS',f'{y}FW'])]) for y in YR4]
+K['h_lo']=min(_yh)/1e6; K['h_hi']=max(_yh)/1e6
+_samS={s:_sh(o[o.season==s])*3600/o[(o.season==s)&o.sam.notna()].qty.sum() for s in BIG}
+_fw=[v for s,v in _samS.items() if s.endswith('FW')]; _ss=[v for s,v in _samS.items() if s.endswith('SS')]
+K['samFW_lo']=min(_fw); K['samFW_hi']=max(_fw); K['samSS_lo']=min(_ss); K['samSS_hi']=max(_ss)
 _bq=o.groupby('brand').qty.sum().sort_values(ascending=False)
 K['tnf']=_bq['TNF']/_bq.sum(); K['top3']=_bq.head(3).sum()/_bq.sum()
-_s27=o[o.season=='27SS']; K['tnf27']=_s27[_s27.brand=='TNF'].qty.sum()/_s27.qty.sum()
-_mb=o[o.brand=='MONTBELL'].groupby('season').qty.sum(); K['mb']=[_mb.get(s,0)/1000 for s in ('24FW','25FW','26FW','27SS')]
-_hh=o[o.brand=='HELLY HANSEN'].groupby('season').qty.sum(); K['hh']=_hh.get('27SS',0)/_hh.get('26SS',1)-1
-_f26=o[o.season=='26FW']; K['bes26']=_f26[_f26.bespoke].qty.sum()/_f26.qty.sum()
+_sc=o[o.season==CUR]; K['tnfcur']=_sc[_sc.brand=='TNF'].qty.sum()/_sc.qty.sum()
+MBS=[_sname(_sord(CUR)-3+i) for i in range(4)]
+_mb=o[o.brand=='MONTBELL'].groupby('season').qty.sum(); K['mb']=[_mb.get(s,0)/1000 for s in MBS]
+_g=lambda b: (lambda s: s.get(CUR,0)/s.get(YOY,np.nan)-1)(o[o.brand==b].groupby('season').qty.sum())
+K['hh']=_g('HELLY HANSEN'); K['gw']=_g('GOLDWIN'); K['at']=_g('ALLTERRAIN 81')
+_fp=o[o.season==PREV]; K['bes']=_fp[_fp.bespoke].qty.sum()/max(_fp.qty.sum(),1)
 _lb=o.c2_qty
 _sm=o[_lb<=300]; _md=o[(_lb>2000)&(_lb<=5000)]
 _u=lambda d: (d.qty*d.c2_upc).sum()/d[d.c2_upc.notna()].qty.sum()
@@ -99,8 +129,11 @@ K['lot_rows']=(_lb<=300).sum()/_lb.notna().sum(); K['lot_qty']=_sm.qty.sum()/o[_
 K['upc_s']=_u(_sm); K['upc_m']=_u(_md); K['lot_x']=K['upc_s']/K['upc_m']; K['eff_s']=(_sm.c2_avg/_sm.c2_max).mean()
 _c1=(o.qty*o.c1_upc); _c2=(o.qty*o.c2_upc); K['split']=(_c2-_c1).sum()/1e6
 _ps=lambda s: _c2[o.season==s].sum()/_c1[o.season==s].sum()-1
-K['sp25']=_ps('25SS'); K['sp27']=_ps('27SS'); K['sp26fw']=_ps('26FW')
-K['small26fw']=(o[o.season=='26FW'].c2_qty<=300).mean()
+K['spl']=[(s,_ps(s)) for s in BIG[-3:]]
+K['small_prev']=(o[o.season==PREV].c2_qty<=300).mean()
+_gp=o.etd_gap.where(o.etd_gap.abs()<365); _lr=(_gp<0).groupby(o.season).mean()
+_lrs=[s for s in BIG[:-1]][-5:]
+K['late_cur']=_lr.get(CUR,np.nan); K['late_lo']=_lr[_lrs].min(); K['late_hi']=_lr[_lrs].max(); K['late_rng']=(_lrs[0],_lrs[-1])
 K['blank']=o[o.brand=='(trống)'].qty.sum()/1000
 K['ndot']=len(O_DOT); K['qdot']=O_DOT.qty_raw.sum()/1000
 K['nsms']=len(O_SMS); K['qsms']=O_SMS.qty.sum(); K['qsms_vn']=f'{O_SMS.qty.sum():,.0f}'.replace(',','.'); K['cdsms']=O_SMS.cd.sum()
@@ -126,7 +159,7 @@ JSB=_JA.pivot_table(index='sb',columns='m',values='alloc',aggfunc='sum').fillna(
 JSB['tot']=JSB.sum(axis=1); JSB['tent']=_JA[~_JA.conf].groupby('sb').alloc.sum().reindex(JSB.index).fillna(0); JSB=JSB.sort_values('tot',ascending=False)
 JLN=JP.per_line(JE,REF)
 _JY=JP.allocate(JE); _JY['y']=_JY.d.dt.year
-JHB=_JY[(_JY.y>=2023)&(_JY.y<=REF.year)].pivot_table(index='brand',columns='y',values='alloc',aggfunc='sum').fillna(0)
+JHB=_JY[(_JY.y>=REF.year-3)&(_JY.y<=REF.year)].pivot_table(index='brand',columns='y',values='alloc',aggfunc='sum').fillna(0)
 # lịch sử bản chụp
 HIST_CSV=os.environ.get('HIST_CSV',os.path.join(_HERE,'..','lich-su','do_phu_don_theo_ban_chup.csv'))
 _h=pd.read_csv(HIST_CSV,dtype=str) if os.path.exists(HIST_CSV) else pd.DataFrame(columns=['ban_chup','nguon','thang','cong_suat','da_chot','tong'])
@@ -148,11 +181,7 @@ JTR=pd.DataFrame(_tr).sort_values(['date','src'])
 _cur=JTR[(JTR.src=='PLANTABLE')&(JTR.date==pd.Timestamp(_snap))].iloc[0]
 K['j_t1']=float(_cur.t1); K['j_c1']=float(_cur.c1); K['j_t2']=float(_cur.t2); K['j_date']=pd.Timestamp(_snap)
 _pk=JTR.dropna(subset=['t2']); K['j_pk']=float(_pk.t2.max()); K['j_pkd']=_pk.loc[_pk.t2.idxmax(),'date']
-K['j_w1']=f'T{_w1[0].month}/{_w1[0].year}–T{_w1[1].month}/{_w1[1].year}'; K['j_w2']=f'T{_w2[0].month}/{_w2[0].year}–T{_w2[1].month}/{_w2[1].year}'
-_g=lambda b: (lambda s: s.get('27SS',0)/s.get('26SS',np.nan)-1)(o[o.brand==b].groupby('season').qty.sum())
-K['gw']=_g('GOLDWIN'); K['at']=_g('ALLTERRAIN 81')
-_gp=o.etd_gap.where(o.etd_gap.abs()<365); _lr=(_gp<0).groupby(o.season).mean()
-K['late27']=_lr['27SS']; K['late_lo']=_lr[['24FW','25SS','25FW','26SS','26FW']].min(); K['late_hi']=_lr[['24FW','25SS','25FW','26SS','26FW']].max()
+K['j_w1']=vr(_w1[0],_w1[1]); K['j_w2']=vr(_w2[0],_w2[1]); K['j_w1j']=jr(_w1[0],_w1[1]); K['j_w2j']=jr(_w2[0],_w2[1])
 
 # ---------- styles ----------
 AR='Arial'
@@ -193,7 +222,7 @@ SD=wb.create_sheet('Data'); SM=wb.create_sheet('Phương pháp')
 # ---------- Phương pháp (inputs) ----------
 title(SM,'Phương pháp, giả định & ánh xạ cột','Ô chữ xanh dương = giá trị đầu vào có thể chỉnh; mọi bảng khác tự tính lại theo các ô này.')
 SM['A4']='Ngày tham chiếu (cắt dữ liệu)'; SM['C4']=REF.to_pydatetime(); SM['C4'].number_format=DATE; SM['C4'].font=BLUE
-SM['D4']='File gốc lưu ngày 2026-11-13; phân tích lấy 2026-11-14 làm "hôm nay".'
+SM['D4']=TJ(f'File gốc lưu ngày {PL_DATE:%Y-%m-%d}; phân tích lấy {REF:%Y-%m-%d} làm "hôm nay".',f'元ファイル保存日 {PL_DATE:%Y-%m-%d}; 分析では{REF:%Y-%m-%d}を「本日」とする。')
 SM['A5']='Định biên CN may xưởng APIC'; SM['C5']=960; SM['C5'].font=BLUE; SM['D5']='30 line thường (1A, 1B … 15A, 15B) × 32 CN. Line nhỏ 小ロットライン (vd 14A1, 14A2) = 16 CN, 2 line nhỏ = 1 line thường. AP1A/AP1B/AP1C cũ đã gộp thành APIC. Tham số 縫直 trong file gốc = 947.'
 SM['A9']='Chi phí nhân công / công-ngày (USD)'; SM['C9']=46.29017951425554; SM['C9'].font=BLUE; SM['C9'].number_format=USD2; SM['D9']='Lấy từ file gốc AT5: 工賃単価 × 総人員 / 縫直 / 25 ngày = (760×1442)/947/25.'
 SM['A10']='Mức tải mục tiêu'; SM['C10']=0.9; SM['C10'].font=BLUE; SM['C10'].number_format='0%'; SM['D10']='Dùng để tính công-ngày cần bổ sung.'
@@ -201,7 +230,7 @@ SM['A6']='Ngưỡng "Nghiêm trọng" (ngày trễ ETD)'; SM['C6']=-30; SM['C6']
 SM['A7']='Ngưỡng "Cao" (ngày trễ ETD)'; SM['C7']=-8; SM['C7'].font=BLUE
 SM['A8']='Ngưỡng lô nhỏ (pcs)'; SM['C8']=300; SM['C8'].font=BLUE
 for r in range(4,11): SM.cell(r,1).font=F(bold=True,size=10); SM.cell(r,4).font=F(size=9,italic=True,color='52514E')
-SM['A12']='Ánh xạ cột (sheet gốc "PLANTABLE (原価) 2026年", header dòng 9, dữ liệu từ dòng 10)'; SM['A12'].font=F(bold=True,size=11)
+SM['A12']='Ánh xạ cột (sheet gốc PLANTABLE, header dòng 9, dữ liệu từ dòng 10)'; SM['A12'].font=F(bold=True,size=11)
 mp=[('Status','A','Mùa vụ (chuẩn hoá: bỏ dấu ", khoảng trắng)'),('Factory','B','Xưởng (chuẩn hoá ký tự full-width)'),('LINE / ﾗｲﾝ数','C / E','Line và số công nhân/line'),
 ('BRAND','G','Brand (gộp "TNF\\n別注" → TNF + cờ 別注; "HH" → HELLY HANSEN)'),('STYLE # / ITEM','I / M','Mã hàng / tên hàng'),('QTTY','Q','Số lượng đơn'),
 ('ｺﾒﾝﾄ (công thức =U−AJ)','S','Lệch ETD = 工場ETD yêu cầu − ETD kế hoạch. Âm = kế hoạch trễ hơn yêu cầu. Giá trị |x|>365 bị loại (do 工場ETD trống).'),
@@ -300,16 +329,17 @@ for r in range(5,tr+1):
     for c,fm in [(2,NUM),(3,NUM),(4,NUM),(5,PCT),(6,NUM),(7,NUM),(8,USD),(9,USD),(10,USD),(11,PCT),(12,USD2),(13,NUM),(14,PCT)]: S2.cell(r,c).number_format=fm
     S2.cell(r,1).font=F(bold=True,size=10)
 for c in range(1,15): S2.cell(tr,c).fill=TOT_FILL; S2.cell(tr,c).font=F(bold=True,size=10)
-S2.cell(tr+1,1,'Ghi chú: 27FW mới bắt đầu nhận đơn (chưa đầy đủ). "Cùng mùa năm trước" = so 27SS với 26SS, 26FW với 25FW…').font=F(italic=True,size=9,color='52514E')
+S2.cell(tr+1,1,TJ(f'Ghi chú: {NEXT} mới bắt đầu nhận đơn (chưa đầy đủ). "Cùng mùa năm trước" = so {CUR} với {YOY}, {PREV} với {_sname(_sord(PREV)-2)}…',f'注: {NEXT}は受注開始直後(未確定)。「前年同シーズン」= {CUR}対{YOY}、{PREV}対{_sname(_sord(PREV)-2)}…')).font=F(italic=True,size=9,color='52514E')
 # yearly
 yr=tr+3; S2.cell(yr,1,'Theo năm (SS + FW)').font=F(bold=True,size=11)
 hdr(S2,yr+1,['Năm','Sản lượng (pcs)','Tăng/giảm','Giờ chuẩn','CP GC2 (USD)','Chi phí chia lô (USD)'])
-for k,y in enumerate(['23','24','25','26']):
+for k,y in enumerate(YR4):
     r=yr+2+k; ss=5+ORDER.index(y+'SS'); fw=ss+1
     S2.cell(r,1,'20'+y); S2.cell(r,2,f'=D{ss}+D{fw}'); S2.cell(r,3,f'=IFERROR(B{r}/B{r-1}-1,"")' if k else 'n/a')
     S2.cell(r,4,f'=F{ss}+F{fw}'); S2.cell(r,5,f'=I{ss}+I{fw}'); S2.cell(r,6,f'=J{ss}+J{fw}')
     for c,fm in [(2,NUM),(3,PCT),(4,NUM),(5,USD),(6,USD)]: S2.cell(r,c).number_format=fm
-body(S2,yr+2,yr+5,1,6)
+body(S2,yr+2,yr+1+len(YR4),1,6)
+ROW_LY=yr+1+len(YR4); ROW_CUR=5+ORDER.index(CUR); ROW_PREV=5+ORDER.index(PREV)
 _r=yr+8; S2.cell(_r,1,'Hàng SMS hỗ trợ chuyền mẫu (tách riêng, không tính trong các bảng trên)').font=F(bold=True,size=11)
 hdr(S2,_r+1,['Mùa','Số dòng SMS','SL SMS (pcs)','Công-ngày dùng cho SMS','Brand chính'],h=30)
 _g=O_SMS.groupby('season')
@@ -338,7 +368,8 @@ ch2.height=7.5; ch2.width=17; chart_fix(ch2); S2.add_chart(ch2,f'H{yr+16}')
 title(S3,'Cơ cấu khách hàng / brand','Sản lượng (pcs) theo brand × mùa. "Khác" = phần còn lại. Brand trống = '+f'{K["blank"]:.0f}k pcs (xem sheet 7).')
 tot=o.groupby('brand').qty.sum().sort_values(ascending=False)
 top=[b for b in tot.index if b!='(trống)'][:10]
-h3=['Brand']+ORDER+['Tổng','Tỷ trọng','Tăng/giảm 27SS vs 26SS','Đơn giá GC2 (USD/pcs)','SAM TB (giây/sp)']
+CC=CL(2+ORDER.index(CUR)); CY=CL(2+ORDER.index(YOY)) if YOY in ORDER else CC
+h3=['Brand']+ORDER+['Tổng','Tỷ trọng',TJ(f'Tăng/giảm {CUR} vs {YOY}',f'{CUR} vs {YOY}増減'),'Đơn giá GC2 (USD/pcs)','SAM TB (giây/sp)']
 hdr(S3,4,h3,h=45)
 for k,b in enumerate(top+['(trống)']):
     r=5+k; S3.cell(r,1,b)
@@ -351,7 +382,7 @@ S3.cell(rk,12,f'=SUM(B{rk}:K{rk})')
 rt=rk+1; S3.cell(rt,1,'Tổng')
 for j in range(len(ORDER)+1): c=CL(2+j); S3.cell(rt,2+j,f'=SUM({c}5:{c}{rk})')
 for r in range(5,rt+1):
-    S3.cell(r,13,f'=IFERROR(L{r}/$L${rt},"")'); S3.cell(r,14,f'=IFERROR(J{r}/H{r}-1,"")')
+    S3.cell(r,13,f'=IFERROR(L{r}/$L${rt},"")'); S3.cell(r,14,f'=IFERROR({CC}{r}/{CY}{r}-1,"")')
     if r<rk:
         S3.cell(r,15,f'=IFERROR(SUMIFS({R("AE")},{R("G")},$A{r})/SUMIFS({R("M")},{R("G")},$A{r},{R("AE")},"<>"),"")')
         S3.cell(r,16,f'=IFERROR(SUMIFS({R("O")},{R("G")},$A{r})*3600/SUMIFS({R("M")},{R("G")},$A{r},{R("O")},"<>"),"")')
@@ -363,11 +394,11 @@ for r in range(5,rt+1): S3.cell(r,1).font=F(bold=True,size=10)
 r=rt+2; S3.cell(r,1,'Chỉ số tập trung khách hàng').font=F(bold=True,size=11)
 S3.cell(r+1,1,'Tỷ trọng TNF (gồm 別注)'); S3.cell(r+1,4,f'=L5/L{rt}'); S3.cell(r+1,4).number_format=PCT
 S3.cell(r+2,1,'Tỷ trọng Top 3 brand'); S3.cell(r+2,4,f'=SUM(L5:L7)/L{rt}'); S3.cell(r+2,4).number_format=PCT
-S3.cell(r+3,1,'Tỷ trọng TNF riêng mùa 27SS'); S3.cell(r+3,4,f'=J5/J{rt}'); S3.cell(r+3,4).number_format=PCT
-S3.cell(r+4,1,'Tỷ trọng hàng 別注 (bespoke) 26FW'); S3.cell(r+4,4,f"='2. Mùa vụ'!N12"); S3.cell(r+4,4).font=GREEN; S3.cell(r+4,4).number_format=PCT
+S3.cell(r+3,1,TJ(f'Tỷ trọng TNF riêng mùa {CUR}',f'{CUR}のTNF比率')); S3.cell(r+3,4,f'={CC}5/{CC}{rt}'); S3.cell(r+3,4).number_format=PCT
+S3.cell(r+4,1,TJ(f'Tỷ trọng hàng 別注 (bespoke) {PREV}',f'{PREV}の別注比率')); S3.cell(r+4,4,f"='2. Mùa vụ'!N{ROW_PREV}"); S3.cell(r+4,4).font=GREEN; S3.cell(r+4,4).number_format=PCT
 for k in range(1,5): S3.cell(r+k,1).font=BODY; S3.cell(r+k,4).font=F(bold=True,size=10) if k<4 else GREEN
 widths(S3,[17]+[9]*10+[11,9,11,11,10]); S3.freeze_panes='B5'
-ch3=BarChart(); ch3.type='bar'; ch3.title='Sản lượng tích luỹ 23SS–27FW theo brand (pcs)'; ch3.x_axis.title=None
+ch3=BarChart(); ch3.type='bar'; ch3.title=TJ(f'Sản lượng tích luỹ {ORDER[0]}–{ORDER[-1]} theo brand (pcs)',f'ブランド別累計数量 {ORDER[0]}–{ORDER[-1]} (pcs)'); ch3.x_axis.title=None
 ch3.add_data(Reference(S3,min_col=12,min_row=4,max_row=4+len(top)),titles_from_data=True); ch3.set_categories(Reference(S3,min_col=1,min_row=5,max_row=4+len(top)))
 ch3.series[0].graphicalProperties.solidFill='2A78D6'; ch3.series[0].graphicalProperties.line.noFill=True; ch3.legend=None; ch3.x_axis.scaling.orientation='maxMin'; ch3.y_axis.numFmt='#,##0'; ch3.gapWidth=50
 ch3.height=8; ch3.width=17; chart_fix(ch3); S3.add_chart(ch3,f'F{r}')
@@ -382,7 +413,7 @@ for r in v_.itertuples():
     w=r.workers if pd.notna(r.workers) else 0
     for d in days: recs.append((r.factory,r.line,r.part,r.row,d,w,r.qty/len(days),(r.qty*(r.sam if pd.notna(r.sam) else 0))/3600/len(days)))
 Ld=pd.DataFrame(recs,columns=['f','line','part','row','d','w','q','h']); Ld['m']=Ld.d.dt.to_period('M')
-months=pd.period_range('2025-01','2027-06',freq='M')
+months=pd.period_range(m0-22,m0+7,freq='M')
 _r2=[]
 for x in Ld[Ld.f=='APIC'].itertuples():
     for hh in 'AB':
@@ -416,20 +447,22 @@ for txt,clr in [('Thiếu đơn','F6C9C9'),('Còn trống','FCE3B0'),('Vượt �
 IX={m:5+k for k,m in enumerate(months)}
 rr=r4+2; S4.cell(rr,1,'Tổng hợp công suất').font=F(bold=True,size=11)
 P=pd.Period
-rows4=[('Năng suất 2026 (pcs / công-ngày), T1–T10',f'=SUM(G{IX[P("2026-01")]}:G{IX[P("2026-10")]})/SUM(D{IX[P("2026-01")]}:D{IX[P("2026-10")]})','0.00'),
-('Tỷ lệ sử dụng bình quân T1–T10/2026',f'=SUM(D{IX[P("2026-01")]}:D{IX[P("2026-10")]})/SUM(C{IX[P("2026-01")]}:C{IX[P("2026-10")]})','0%'),
-('Tỷ lệ sử dụng bình quân T11/2026–T1/2027',f'=SUM(D{IX[P("2026-11")]}:D{IX[P("2027-01")]})/SUM(C{IX[P("2026-11")]}:C{IX[P("2027-01")]})','0%'),
-('Tỷ lệ sử dụng T2/2027 (có Tết)',f'=E{IX[P("2027-02")]}','0%'),
-('Tỷ lệ sử dụng bình quân T3–T6/2027',f'=SUM(D{IX[P("2027-03")]}:D{IX[P("2027-06")]})/SUM(C{IX[P("2027-03")]}:C{IX[P("2027-06")]})','0%'),
-('Công-ngày cần bổ sung T3–T6/2027 để đạt mức tải mục tiêu',f"=MAX(SUM(C{IX[P('2027-03')]}:C{IX[P('2027-06')]})*'Phương pháp'!$C$10-SUM(D{IX[P('2027-03')]}:D{IX[P('2027-06')]}),0)",NUM),
+_sumr=lambda col,a,b: f'SUM({col}{IX[a]}:{col}{IX[b]})'
+_tetX=TETD is not None and TETD.to_period('M')==MX
+rows4=[(TJ(f'Năng suất {vr(*MP)} (pcs / công-ngày)',f'生産性 {jr(*MP)}(pcs/人日)'),f'={_sumr("G",*MP)}/{_sumr("D",*MP)}','0.00'),
+(TJ(f'Tỷ lệ sử dụng bình quân {vr(*MP)}',f'平均稼働率 {jr(*MP)}'),f'={_sumr("D",*MP)}/{_sumr("C",*MP)}','0%'),
+(TJ(f'Tỷ lệ sử dụng bình quân {vr(*MN)}',f'平均稼働率 {jr(*MN)}'),f'={_sumr("D",*MN)}/{_sumr("C",*MN)}','0%'),
+(TJ(f'Tỷ lệ sử dụng {vm(MX)}'+(' (có Tết)' if _tetX else ''),f'稼働率 {jm(MX)}'+('(テト含む)' if _tetX else '')),f'=E{IX[MX]}','0%'),
+(TJ(f'Tỷ lệ sử dụng bình quân {vr(*MF)}',f'平均稼働率 {jr(*MF)}'),f'={_sumr("D",*MF)}/{_sumr("C",*MF)}','0%'),
+(TJ(f'Công-ngày cần bổ sung {vr(*MF)} để đạt mức tải mục tiêu',f'目標稼働率に必要な追加人日 {jr(*MF)}'),f"=MAX({_sumr('C',*MF)}*'Phương pháp'!$C$10-{_sumr('D',*MF)},0)",NUM),
 ('≈ Sản lượng cần bổ sung (pcs)',f'=F{rr+6}*F{rr+1}',NUM),
 ('≈ Chi phí nhân công chưa có đơn để phân bổ (USD)',f"=F{rr+6}*'Phương pháp'!$C$9",USD),
-('Số đơn chạy song song bình quân / line / ngày (2026)',round(float(Ld[(Ld.f=='APIC')&(Ld.d>='2026-01-01')&(Ld.d<'2026-11-01')].groupby(['line','d']).row.nunique().mean()/2),2),'0.00')]
+(TJ(f'Số đơn chạy song song bình quân / line / ngày ({vr(*MP)})',f'平均並行オーダー数 / ライン / 日({jr(*MP)})'),round(float(Ld[(Ld.f=='APIC')&(Ld.d>=MP[0].start_time)&(Ld.d<=MP[1].end_time)].groupby(['line','d']).row.nunique().mean()/2),2),'0.00')]
 for k,(a,fm,nf) in enumerate(rows4,1):
     S4.cell(rr+k,1,a).font=BODY; S4.cell(rr+k,6,fm); S4.cell(rr+k,6).number_format=nf; S4.cell(rr+k,6).font=F(bold=True,size=10)
 CAP={'prod':f"'4. Công suất'!F{rr+1}",'u26':f"'4. Công suất'!F{rr+2}",'u_now':f"'4. Công suất'!F{rr+3}",'u_feb':f"'4. Công suất'!F{rr+4}",'u_mj':f"'4. Công suất'!F{rr+5}",
      'wd_gap':f"'4. Công suất'!F{rr+6}",'pcs_gap':f"'4. Công suất'!F{rr+7}",'usd_gap':f"'4. Công suất'!F{rr+8}",'over':f"'4. Công suất'!F{rr+9}"}
-S4.cell(rr+10,1,'Lưu ý: ﾗｲﾝ数 ở mỗi dòng là số CN của cả line, nên không cộng dồn khi nhiều đơn chạy song song. Tháng 2/2027 có Tết Nguyên đán (06/02/2027) nên ngày làm việc thực tế ít hơn.').font=F(italic=True,size=9,color='D03B3B')
+S4.cell(rr+10,1,TJ('Lưu ý: ﾗｲﾝ数 ở mỗi dòng là số CN của cả line, nên không cộng dồn khi nhiều đơn chạy song song.'+(f' Tháng {TETD.month}/{TETD.year} có Tết Nguyên đán ({vd(TETD)}) nên ngày làm việc thực tế ít hơn.' if TETD is not None else ''),'注: 各行のﾗｲﾝ数はライン全体の人数のため、並行オーダーでは合算しない。'+(f'{TETD.year}年{TETD.month}月は旧正月({jd(TETD)})があり実稼働日は少ない。' if TETD is not None else ''))).font=F(italic=True,size=9,color='D03B3B')
 widths(S4,[10,9,11,11,9,11,12,11,12,10,11,11,14]); S4.freeze_panes='B5'
 lc=LineChart(); lc.title='APIC – tỷ lệ sử dụng ngày công theo tháng'; lc.y_axis.numFmt='0%'; lc.y_axis.title='Tỷ lệ sử dụng'; lc.y_axis.scaling.min=0; lc.y_axis.scaling.max=1.1
 lc.add_data(Reference(S4,min_col=5,min_row=4,max_row=r4),titles_from_data=True); lc.set_categories(Reference(S4,min_col=1,min_row=5,max_row=r4))
@@ -440,9 +473,10 @@ def pv(m): return Ld[(Ld.f=='APIC')&(Ld.m==P(m))]
 def occm(m): return OC[OC.m==P(m)].occ.sum()
 def util(ms):
     return sum(occm(m) for m in ms)/sum(WD[P(m)]*960 for m in ms)
-N_=dict(u26=util([f'2026-{i:02d}' for i in range(1,11)]),u_now=util(['2026-11','2026-12','2027-01']),u_feb=util(['2027-02']),u_mar=util(['2027-03']),u_mj=util(['2027-03','2027-04','2027-05','2027-06']))
-_q=sum(pv(f'2026-{i:02d}').q.sum() for i in range(1,11)); _w=sum(occm(f'2026-{i:02d}') for i in range(1,11)); N_['prod']=_q/_w
-N_['wd_gap']=max(sum(WD[P(m)]*960 for m in ['2027-03','2027-04','2027-05','2027-06'])*0.9-sum(occm(m) for m in ['2027-03','2027-04','2027-05','2027-06']),0)
+_rng=lambda a,b: [str(p) for p in pd.period_range(a,b,freq='M')]
+N_=dict(u26=util(_rng(*MP)),u_now=util(_rng(*MN)),u_feb=util([str(MX)]),u_mar=util([str(MF[0])]),u_mj=util(_rng(*MF)))
+_q=sum(pv(m).q.sum() for m in _rng(*MP)); _w=sum(occm(m) for m in _rng(*MP)); N_['prod']=_q/_w
+N_['wd_gap']=max(sum(WD[P(m)]*960 for m in _rng(*MF))*0.9-sum(occm(m) for m in _rng(*MF)),0)
 N_['pcs_gap']=N_['wd_gap']*N_['prod']; N_['usd_gap']=N_['wd_gap']*46.29017951425554
 
 
@@ -523,16 +557,21 @@ title(S7,'Chất lượng dữ liệu – các điểm cần làm sạch tại f
 raw=pd.read_pickle(os.path.join(WORKDIR,'raw.pkl')); rawd=raw[raw.Q.notna()|raw.I.notna()]
 errc=int(sum(1 for c in rawd.columns for x in rawd[c] if isinstance(x,str) and x.startswith('#')))
 seas_raw=rawd.A.dropna().astype(str).str.strip().value_counts()
+_jl=lambda L: '/'.join(L) if L else '–'
+_st=o[o.stale]; _stS=_jl(sorted(set(_st.season),key=_sord)); _stL=_jl(sorted({str(int(x)) if isinstance(x,(int,float)) and pd.notna(x) else str(x) for x in _st.line}))
+_stE=f'{_st.end.max():%m/%Y}' if _st.end.notna().any() else '–'; _stEj=f'{_st.end.max():%Y年%m月}' if _st.end.notna().any() else '–'
+_ck=o[o.chk_season]; _ckS=_jl(sorted(set(_ck.season),key=_sord))
+_ckR=f'START {_ck.start.min():%m/%Y}–{_ck.start.max():%m/%Y}' if len(_ck) else 'không có'; _ckRj=f'START {_ck.start.min():%Y/%m}–{_ck.start.max():%Y/%m}' if len(_ck) else 'なし'
 stg=o.smp_stage.dropna().nunique()
 issues=[('Brand trống',f'{(o.brand=="(trống)").sum()} dòng / {int(o[o.brand=="(trống)"].qty.sum()):,} pcs','Cao','Không phân bổ được doanh thu/chi phí theo khách hàng (gồm đơn HH26-103, mẫu SMS).','Bắt buộc nhập Brand; dùng Data Validation.'),
-('Mã mùa vụ không thống nhất',f'{len(seas_raw)} cách ghi cho 10 mùa (vd "26FW\\"" và "26FW")','Trung bình','Pivot/lọc trong file gốc bị tách đôi một mùa.','Danh sách thả xuống cố định cho cột Status.'),
+('Mã mùa vụ không thống nhất',TJ(f'{len(seas_raw)} cách ghi cho {len(ORDER)} mùa'+(f' (vd "{_sx}" và "{_sx.strip().strip(chr(34))}")' if (_sx:=next((s for s in seas_raw.index if not _isS(s)),None)) else ''),f'{len(ORDER)}シーズンに{len(seas_raw)}通りの表記'+(f'(例 "{_sx}" と "{_sx.strip().strip(chr(34))}")' if _sx else '')),'Trung bình','Pivot/lọc trong file gốc bị tách đôi một mùa.','Danh sách thả xuống cố định cho cột Status.'),
 ('Brand ghi lẫn ghi chú',f'{o.brand_raw.nunique()} giá trị Brand gốc (vd "TNF↵別注", "HH↵別注")','Trung bình','Khó tổng hợp; 別注 nên là cột riêng.','Tách cột "別注 (Y/N)".'),
 ("Dòng chấm (chuyền lớn ghi 2 lần)",f'{len(O_DOT)} dòng / {int(O_DOT.qty_raw.sum()):,} pcs có ô QTY nền chấm (chủ yếu dòng thứ 2 của chuyền lớn AB)','Cao','Nếu cộng sẽ gấp đôi SL. Công thức gốc SUMIF theo style (標準原価1) vẫn cộng cả dòng chấm nên lô bị phóng đại.',f'Báo cáo: không cộng SL dòng chấm, chỉ dùng để tính chiếm line; tính lại lô 原価1 cho {N_ADJ1} dòng. File gốc: đặt QTY dòng thứ 2 = 0 hoặc loại khỏi SUMIF.'),
 ('Mã xưởng cũ AP1A/AP1B/AP1C','Đã gộp thành APIC trong báo cáo (cột "Mã xưởng cũ" ở sheet Data)','Thấp','Dễ hiểu nhầm là 2 xưởng khác nhau khi tổng hợp công suất.','Đổi cột Factory trong file gốc thành APIC.'),
 ('Ký tự full-width','Factory "AP２", giai đoạn mẫu "ＰＰＳ", "F23 " có khoảng trắng','Thấp','Lọc/đếm sai.','Chuẩn hoá danh mục.'),
 ('Ô lỗi công thức',f'{errc} ô lỗi (VALUE, N/A…)','Trung bình','Tổng/trung bình trong file gốc có thể sai.','Bọc IFERROR / sửa nguồn.'),
-('Dòng mùa cũ còn treo lịch',f'{int(o.stale.sum())} dòng 23SS ở line 7, lịch đến 02/2027 (dòng gốc {", ".join(map(str,o[o.stale].row.tolist()))}); đã loại khỏi phân tích','Cao','START = END dòng trước + 1 nên dòng thừa cuối khối line bị đẩy vào tương lai → làm sai tải line.','Xoá hoặc đánh dấu huỷ các dòng không còn sản xuất.'),
-('Mã mùa không khớp lịch SX',f'{int(o.chk_season.sum())} dòng 26SS/26FW có START muộn (vd 26FW chạy 02–03/2027; dòng gốc {", ".join(map(str,o[o.chk_season].row.tolist()))})','Trung bình','Có thể là đơn bổ sung hoặc ghi sai mùa; vẫn được tính trong báo cáo.','Xác nhận mã mùa đúng với Sales.'),
+('Dòng mùa cũ còn treo lịch',TJ(f'{int(o.stale.sum())} dòng {_stS} ở line {_stL}, lịch đến {_stE} (dòng gốc {", ".join(map(str,o[o.stale].row.tolist()))}); đã loại khỏi phân tích',f'{_stS}の{int(o.stale.sum())}行がライン{_stL}で{_stEj}まで残存(元の行 {", ".join(map(str,o[o.stale].row.tolist()))}); 分析から除外'),'Cao','START = END dòng trước + 1 nên dòng thừa cuối khối line bị đẩy vào tương lai → làm sai tải line.','Xoá hoặc đánh dấu huỷ các dòng không còn sản xuất.'),
+('Mã mùa không khớp lịch SX',TJ(f'{int(o.chk_season.sum())} dòng {_ckS} có START muộn ({_ckR}; dòng gốc {", ".join(map(str,o[o.chk_season].row.tolist()))})',f'{_ckS}の{int(o.chk_season.sum())}行のSTARTが遅い({_ckRj}; 元の行 {", ".join(map(str,o[o.chk_season].row.tolist()))})'),'Trung bình','Có thể là đơn bổ sung hoặc ghi sai mùa; vẫn được tính trong báo cáo.','Xác nhận mã mùa đúng với Sales.'),
 ('Lệch ETD (cột S) vô nghĩa',f'{int(o.gap_bad.sum())} dòng có giá trị ±40.000+ ngày','Trung bình','Do 工場ETD trống nhưng công thức vẫn trừ.','Sửa công thức S: trả "" khi U trống.'),
 ('Thiếu 工場ETD (đơn tương lai)',f'{int(((o.end>=REF)&(~o.stale)&o.fac_etd.isna()).sum())} đơn đang/sắp SX','Cao','Không kiểm soát được hạn giao.','Sales cập nhật 工場ETD trước khi xếp line.'),
 ('Cột BL không có tiêu đề',f'{int(o.BL.notna().sum())} dòng có số liệu','Thấp','Không rõ ý nghĩa → không dùng.','Đặt tên cột hoặc xoá.'),
@@ -552,41 +591,77 @@ widths(S7,[28,40,12,50,40])
 # ---------- 1. Tóm tắt điều hành ----------
 RK=dict(n=len(fw),q=fw.qty.sum()/1000,n8=int((fw.gap<=-8).sum()),q8=fw[fw.gap<=-8].qty.sum()/1000,p8=fw[fw.gap<=-8].qty.sum()/fw.qty.sum(),n30=int((fw.gap<=-30).sum()),
         nml=int(fw.mat_late.sum()),qml=fw[fw.mat_late].qty.sum()/1000,nmu=int(fw.mat_unk.sum()),nsm=int((~fw.smp_ok).sum()),nfe=int(fw.fac_etd.isna().sum()))
-title(S1,'BÁO CÁO ĐIỀU HÀNH – KẾ HOẠCH SẢN XUẤT (PLANTABLE)','Nguồn: APIC P-Plan 2026 (bản 2026-11-13), sheet "PLANTABLE (原価) 2026年" – 3.494 dòng đơn, 23SS → 27FW. Ngày tham chiếu: 14/11/2026.')
+_LY,_LYq=K['Y'][-1]; _PY,_PYq=K['Y'][-2] if len(K['Y'])>1 else (None,np.nan); _gLY=_LYq/_PYq-1
+_lyS,_lyF=f'{str(_LY)[2:]}SS',f'{str(_LY)[2:]}FW'
+_gsts=lambda g: ('good',TJ('Tăng','増加')) if g>=0.03 else (('good',TJ('Ổn định','安定')) if g>-0.03 else ('warning',TJ('Giảm – cần bù','減少 – 補填が必要')))
+_ug=float(N_['u_now']); _umj=float(N_['u_mj'])
+_spl0,_spl1=K['spl'][0][1],K['spl'][-1][1]
+_cq=o[o.season==CUR].groupby('brand').qty.sum(); _yq=o[o.season==YOY].groupby('brand').qty.sum()
+GROW=[b for b in _cq.sort_values(ascending=False).index if b not in ('TNF','(trống)') and _yq.get(b,0)>0 and _cq[b]/_yq[b]>1][:2]
+_grow_v=', '.join(GROW) if GROW else 'brand mới'; _grow_j='、'.join(GROW) if GROW else '新規ブランド'
+_llb=o[(o.brand=='LL.BEAN')&o.season.isin(ORDER)].season; _llb_last=max(_llb,key=_sord) if len(_llb) else None
+_llbv,_llbj=('',' ')
+if _llb_last and _sord(_llb_last)<_sord(PREV): _llbv,_llbj=f' LL.BEAN không còn đơn từ {_sname(_sord(_llb_last)+1)}.',f'LL.BEANは{_sname(_sord(_llb_last)+1)}から受注なし。'
+title(S1,'BÁO CÁO ĐIỀU HÀNH – KẾ HOẠCH SẢN XUẤT (PLANTABLE)',TJ(f'Nguồn: APIC P-Plan (bản {PL_DATE:%Y-%m-%d}), sheet "PLANTABLE (原価)" – {VT(len(rawd))} dòng đơn, {ORDER[0]} → {ORDER[-1]}. Ngày tham chiếu: {vd(REF)}.',
+   f'出典: APIC P-Plan({PL_DATE:%Y-%m-%d}版)、シート「PLANTABLE (原価)」– オーダー{len(rawd):,}行、{ORDER[0]} → {ORDER[-1]}。基準日: {jd(REF)}。'))
 S1.merge_cells('A1:F1')
 S1['A4']='A. CHỈ SỐ CHÍNH'; S1['A4'].font=F(bold=True,size=12,color='1C5CAB')
 hdr(S1,5,['Chỉ số','Giá trị','So sánh / ghi chú','','Đọc nhanh'],h=22)
 S1.merge_cells('C5:D5')
-y26=yr+5
-k=[('Sản lượng năm 2026 (26SS + 26FW)',f"='2. Mùa vụ'!B{y26}",NUM,f"='2. Mùa vụ'!C{y26}",PCT,'so với 2025'),
-   ('Sản lượng mùa 27SS',"='2. Mùa vụ'!D13",NUM,"='2. Mùa vụ'!E13",PCT,'so với 26SS'),
-   ('Tỷ trọng TNF trong tổng sản lượng',f"='3. Khách hàng'!D{rt+3}",PCT,f"='3. Khách hàng'!D{rt+5}",PCT,'riêng mùa 27SS'),
-   ('Tỷ lệ sử dụng ngày công APIC T11/2026 – T1/2027',"="+CAP['u_now'],'0%',"="+CAP['u_feb'],'0%','riêng T2/2027 (Tết)'),
-   ('SL cần bổ sung T3–T6/2027 để đạt tải 90% (pcs)',"="+CAP['pcs_gap'],NUM,"="+CAP['usd_gap'],USD,'chi phí nhân công chưa có đơn'),
-   ('Chi phí chia lô tích luỹ 23SS–27FW (USD)',f"='2. Mùa vụ'!J{tr}",USD,f"='2. Mùa vụ'!K13",PCT,'tỷ lệ mùa 27SS (đang giảm)'),
+k=[(TJ(f'Sản lượng năm {_LY} ({_lyS} + {_lyF})',f'{_LY}年の数量({_lyS} + {_lyF})'),f"='2. Mùa vụ'!B{ROW_LY}",NUM,f"='2. Mùa vụ'!C{ROW_LY}",PCT,TJ(f'so với {_PY}',f'{_PY}年比')),
+   (TJ(f'Sản lượng mùa {CUR}',f'{CUR}の数量'),f"='2. Mùa vụ'!D{ROW_CUR}",NUM,f"='2. Mùa vụ'!E{ROW_CUR}",PCT,TJ(f'so với {YOY}',f'{YOY}比')),
+   ('Tỷ trọng TNF trong tổng sản lượng',f"='3. Khách hàng'!D{rt+3}",PCT,f"='3. Khách hàng'!D{rt+5}",PCT,TJ(f'riêng mùa {CUR}',f'{CUR}のみ')),
+   (TJ(f'Tỷ lệ sử dụng ngày công APIC {vr(*MN)}',f'APIC人日稼働率 {jr(*MN)}'),"="+CAP['u_now'],'0%',"="+CAP['u_feb'],'0%',TJ(f'riêng {vm(MX)}'+(' (Tết)' if _tetX else ''),f'{jm(MX)}のみ'+('(テト)' if _tetX else ''))),
+   (TJ(f'SL cần bổ sung {vr(*MF)} để đạt tải 90% (pcs)',f'{jr(*MF)}に稼働率90%達成に必要な追加数量(pcs)'),"="+CAP['pcs_gap'],NUM,"="+CAP['usd_gap'],USD,'chi phí nhân công chưa có đơn'),
+   (TJ(f'Chi phí chia lô tích luỹ {ORDER[0]}–{ORDER[-1]} (USD)',f'ロット分割コスト累計 {ORDER[0]}–{ORDER[-1]}(USD)'),f"='2. Mùa vụ'!J{tr}",USD,f"='2. Mùa vụ'!K{ROW_CUR}",PCT,TJ(f'tỷ lệ mùa {CUR}'+(' (đang giảm)' if _spl1<_spl0 else ' (đang tăng)'),f'{CUR}の比率'+('(低下中)' if _spl1<_spl0 else '(上昇中)'))),
    ('Đơn giá GC lô ≤300 pcs so với lô 2.001–5.000',"='5. Chi phí & Lô'!I5",'0.0"x"',"='5. Chi phí & Lô'!C5",PCT,'tỷ trọng số dòng đơn lô ≤300'),
    ('Đơn sắp SX trễ ETD ≥ 8 ngày (pcs)',"='6. Rủi ro giao hàng'!E7+'6. Rủi ro giao hàng'!E8",NUM,"=('6. Rủi ro giao hàng'!E7+'6. Rủi ro giao hàng'!E8)/'6. Rủi ro giao hàng'!E6",PCT,'trên tổng SL đang/sắp SX'),
    ('Đơn có NVL về sau ngày START (pcs)',"='6. Rủi ro giao hàng'!E11",NUM,"='6. Rủi ro giao hàng'!D11",NUM,'số đơn')]
 for i,(a,b,bf,c,cf,d) in enumerate(k,6):
     S1.cell(i,1,a).font=F(size=10,bold=True); S1.cell(i,2,b); S1.cell(i,2).number_format=bf; S1.cell(i,2).font=F(size=11,bold=True,color='008000')
     S1.cell(i,3,c); S1.cell(i,3).number_format=cf; S1.cell(i,3).font=GREEN; S1.cell(i,4,d).font=F(size=9,italic=True,color='52514E')
-reads=['Ổn định, tăng nhẹ','Giảm – cần bù','Phụ thuộc cao','Kín đến T1/2027','Lỗ hổng lớn','Cải thiện',f'Lô nhỏ đắt gấp ~{V(K["lot_x"])} lần','Rủi ro cao','Cần xử lý NVL']
-st=['good','warning','serious','warning','critical','good','serious','critical','serious']
+_rd=[_gsts(_gLY),_gsts(K['gcur']),
+     ('serious',TJ('Phụ thuộc cao','依存度が高い')) if K['tnf']>=0.5 else ('warning',TJ('Cần theo dõi','要注視')),
+     ('warning',TJ(f'Kín đến {vm(MN[1])}',f'{jm(MN[1])}まで満杯')) if _ug>=0.9 else ('warning',TJ(f'Còn trống {1-_ug:.0%}',f'空き{1-_ug:.0%}')),
+     ('critical',TJ('Lỗ hổng lớn','大きな空き')) if N_['pcs_gap']>0 and _umj<0.6 else (('warning',TJ('Còn thiếu đơn','受注不足')) if N_['pcs_gap']>0 else ('good',TJ('Đủ đơn','受注十分'))),
+     ('good',TJ('Cải thiện','改善')) if _spl1<_spl0 else ('serious',TJ('Đang tăng','上昇中')),
+     ('serious',TJ(f'Lô nhỏ đắt gấp ~{V(K["lot_x"])} lần',f'小ロットは約{K["lot_x"]:.1f}倍の単価')),('critical',TJ('Rủi ro cao','高リスク')),('serious',TJ('Cần xử lý NVL','資材対応が必要'))]
 FILL={'good':'CFEFCF','warning':'FCE3B0','serious':'F9D3C2','critical':'F6C9C9'}
 ICON={'good':'✔ ','warning':'▲ ','serious':'▲ ','critical':'● '}
-for i,(t,s_) in enumerate(zip(reads,st),6):
+for i,(s_,t) in enumerate(_rd,6):
+    DYN[ICON[s_]+t]=ICON[s_]+DYN.get(t,t)
     c=S1.cell(i,5,ICON[s_]+t); c.fill=PatternFill('solid',fgColor=FILL[s_]); c.font=F(size=10,bold=True)
 body(S1,6,14,1,5)
 
 S1['A17']='B. PHÁT HIỆN CHÍNH'; S1['A17'].font=F(bold=True,size=12,color='1C5CAB')
+_Yv=', '.join(f'{y} là {q/1000:.0f}k pcs'+(f' ({q/K["Y"][i-1][1]-1:+.0%})' if i else '') for i,(y,q) in enumerate(K['Y']))
+_Yj='、'.join(f'{y}年は{q/1000:.0f}k pcs'+(f'({q/K["Y"][i-1][1]-1:+.0%})' if i else '') for i,(y,q) in enumerate(K['Y']))
+_tr_v='tăng' if _gLY>=0.03 else ('đi ngang' if _gLY>-0.03 else 'giảm'); _tr_j='増加' if _gLY>=0.03 else ('横ばい' if _gLY>-0.03 else '減少')
+_cs_v='tăng' if K['gcur']>=0 else 'giảm'; _cs_j='増加' if K['gcur']>=0 else '減少'
+_mbv=' → '.join(f'{v:.0f}k ({s})' for s,v in zip(MBS,K['mb'])); _mbj=' → '.join(f'{v:.0f}k ({s})' for s,v in zip(MBS,K['mb']))
+_splv=', '.join(f'{v:.0%} ở {s}' for s,v in K['spl']); _splj='、'.join(f'{s} {v:.0%}' for s,v in K['spl'])
+_u_rest=util([str(p) for p in pd.period_range(MF[0]+1,MF[1],freq='M')])
 finds=[
-('1. Quy mô đi ngang, mùa 27SS giảm.',f'Sản lượng năm 2024 đạt {K["y24"]/1000:.0f}k pcs, 2025 là {K["y25"]/1000:.0f}k pcs ({K["g25"]:+.0%}), 2026 là {K["y26"]/1000:.0f}k pcs ({K["g26"]:+.0%}). Mùa 27SS hiện có {K["s27"]/1000:.0f}k pcs ({K["g27"]:+.0%} so với 26SS). Tổng giờ chuẩn mỗi năm khoảng {V(K["h_lo"])}–{V(K["h_hi"])} triệu giờ vì hàng FW phức tạp hơn nhiều (SAM ~{VT(K["samFW_lo"])}–{VT(K["samFW_hi"])} giây/sp so với ~{VT(K["samSS_lo"])}–{VT(K["samSS_hi"])} giây/sp của hàng SS). Vì vậy nên đo năng lực bằng giờ chuẩn thay vì số pcs. Số liệu đã bỏ {K["ndot"]} dòng chấm ({K["qdot"]:.0f}k pcs) để không cộng 2 lần đơn chuyền lớn, và tách riêng {K["nsms"]} dòng hàng SMS ({K["qsms_vn"]} pcs) hỗ trợ chuyền mẫu.'),
-('2. Phụ thuộc lớn vào một khách hàng.',f'TNF chiếm {K["tnf"]:.0%} tổng sản lượng và {K["tnf27"]:.0%} mùa 27SS. Top 3 brand chiếm {K["top3"]:.0%}. MONTBELL giảm mạnh: {K["mb"][0]:.0f}k pcs (24FW) → {K["mb"][1]:.0f}k (25FW) → {K["mb"][2]:.0f}k (26FW) → {K["mb"][3]:.0f}k ở 27SS. LL.BEAN đã dừng từ 25SS. Tăng trưởng 27SS so với cùng kỳ 26SS: HELLY HANSEN {K["hh"]:+.0%}, ALLTERRAIN 81 {K["at"]:+.0%}; ngược lại GOLDWIN {K["gw"]:+.0%}. Hàng 別注 tăng từ 0% lên {K["bes26"]:.0%} sản lượng (26FW).'),
-('3. Xưởng APIC kín lịch đến T1/2027, sau đó là khoảng trống lớn.',f'Kế hoạch dùng khoảng {N_["u_now"]:.0%} ngày công từ T11/2026 đến T1/2027 (bình quân 2026 là {N_["u26"]:.0%}). Tháng 2/2027 có Tết nên còn {N_["u_feb"]:.0%}. Từ T3/2027 chỉ còn {N_["u_mar"]:.0%}, và T4–T6 gần như chưa có đơn. Để đạt mức tải 90% trong T3–T6/2027 cần thêm khoảng {N_["pcs_gap"]/1000:,.0f}k pcs. Nếu không lấp được, khoảng {VN1(N_["usd_gap"]/1e6)} triệu USD chi phí nhân công sẽ không có đơn để phân bổ. Hiện 27FW mới có {K["s27fw"]/1000:.0f}k pcs, so với {K["s26fw"]/1000:.0f}k pcs của 26FW.'),
-('4. Chia nhỏ lô làm tăng chi phí.',f'Lô ≤300 pcs chiếm {K["lot_rows"]:.0%} số dòng đơn nhưng chỉ {K["lot_qty"]:.0%} sản lượng. Đơn giá gia công của lô này là {V(K["upc_s"])} USD/pcs, gấp {V(K["lot_x"])} lần lô 2.001–5.000 ({V(K["upc_m"])} USD/pcs), vì chưa qua đường cong học việc (chỉ đạt ~{K["eff_s"]:.0%} tốc độ tối đa). Phần "chi phí chia lô" (giá vốn theo lô sản xuất thực tế so với lô đặt hàng) cộng dồn khoảng {V(K["split"])} triệu USD qua 10 mùa. Tỷ lệ này là {K["sp25"]:.0%} ở 25SS, {K["sp26fw"]:.0%} ở 26FW và {K["sp27"]:.0%} ở 27SS. Riêng 26FW tỷ lệ lô nhỏ lại tăng lên {K["small26fw"]:.0%} số dòng.'),
-('5. Rủi ro giao hàng tập trung ở 27SS.',f'Có {RK["n"]} đơn ({RK["q"]:.0f}k pcs) đang hoặc sắp sản xuất. Trong đó {RK["n8"]} đơn ({RK["q8"]:.0f}k pcs, ~{RK["p8"]:.0%}) có ETD kế hoạch trễ hơn 工場ETD từ 8 ngày trở lên, và {RK["n30"]} đơn trễ từ 30 ngày trở lên. {RK["nml"]} đơn ({RK["qml"]:.0f}k pcs) có NVL về sau ngày bắt đầu may. {RK["nsm"]} đơn chưa có phản hồi hoặc duyệt mẫu. {RK["nfe"]} đơn chưa có 工場ETD.'+' '+f'Tỷ lệ đơn có ETD kế hoạch trễ của 27SS là {K["late27"]:.0%}, so với {K["late_lo"]:.0%}–{K["late_hi"]:.0%} ở các mùa 24FW–26FW.'),
-('6. Dữ liệu chưa đủ tin cậy để ra quyết định nhanh.',f'{K["blank"]:.0f}k pcs không có brand. Đơn chuyền lớn (AB) ghi 2 lần, dòng thứ 2 tô chấm: {K["ndot"]} dòng / {K["qdot"]:.0f}k pcs, dễ bị cộng gấp đôi.'+' Mã mùa vụ ghi không thống nhất. File gốc có 139 ô lỗi công thức. 9 dòng 23SS cũ vẫn còn treo lịch đến 02/2027, làm sai tải line 7 (đã loại khỏi phân tích). Cột lệch ETD cho giá trị vô nghĩa khi 工場ETD trống. Chi tiết ở sheet 7.'),
-('7. 受注進行表 (tự dựng từ PLANTABLE): 3 tháng tới kín nhưng phần lớn tạm tính; các tháng sau còn trống.',f'{K["j_w1"]} phủ {K["j_t1"]:.0%} công suất nhưng chỉ {K["j_c1"]:.0%} là đơn đã chốt (đã chạy hoặc NVL OK). {K["j_w2"]} kể cả tạm tính chỉ phủ {K["j_t2"]:.0%} (đỉnh {K["j_pk"]:.0%} ngày {K["j_pkd"]:%d/%m}). Chi tiết và bảng 受注進行表 ở sheet 4A.')]
+(TJ(f'1. Quy mô {_tr_v}, mùa {CUR} {_cs_v}.',f'1. 規模は{_tr_j}、{CUR}は{_cs_j}。'),
+ TJ(f'Sản lượng theo năm: {_Yv}. Mùa {CUR} hiện có {K["scur"]/1000:.0f}k pcs ({K["gcur"]:+.0%} so với {YOY}). Tổng giờ chuẩn mỗi năm khoảng {V(K["h_lo"])}–{V(K["h_hi"])} triệu giờ vì hàng FW phức tạp hơn nhiều (SAM ~{VT(K["samFW_lo"])}–{VT(K["samFW_hi"])} giây/sp so với ~{VT(K["samSS_lo"])}–{VT(K["samSS_hi"])} giây/sp của hàng SS). Vì vậy nên đo năng lực bằng giờ chuẩn thay vì số pcs. Số liệu đã bỏ {K["ndot"]} dòng chấm ({K["qdot"]:.0f}k pcs) để không cộng 2 lần đơn chuyền lớn, và tách riêng {K["nsms"]} dòng hàng SMS ({K["qsms_vn"]} pcs) hỗ trợ chuyền mẫu.',
+    f'年別数量: {_Yj}。{CUR}は現時点{K["scur"]/1000:.0f}k pcs({YOY}比{K["gcur"]:+.0%})。FWはSSよりはるかに複雑(SAM 約{K["samFW_lo"]:,.0f}–{K["samFW_hi"]:,.0f}秒/枚 vs SS 約{K["samSS_lo"]:,.0f}–{K["samSS_hi"]:,.0f}秒/枚)なため、年間標準時間は約{K["h_lo"]:.1f}–{K["h_hi"]:.1f}百万時間。能力はpcsではなく標準時間で測るべき。大ラインの2重計上を避けるため網掛け{K["ndot"]}行({K["qdot"]:.0f}k pcs)を除外し、サンプルライン支援のSMS品{K["nsms"]}行({K["qsms"]:,.0f} pcs)は別集計。')),
+('2. Phụ thuộc lớn vào một khách hàng.',
+ TJ(f'TNF chiếm {K["tnf"]:.0%} tổng sản lượng và {K["tnfcur"]:.0%} mùa {CUR}. Top 3 brand chiếm {K["top3"]:.0%}. MONTBELL: {_mbv}.{_llbv} Tăng trưởng {CUR} so với cùng kỳ {YOY}: HELLY HANSEN {K["hh"]:+.0%}, ALLTERRAIN 81 {K["at"]:+.0%}, GOLDWIN {K["gw"]:+.0%}. Hàng 別注 chiếm {K["bes"]:.0%} sản lượng {PREV}.',
+    f'TNFが総数量の{K["tnf"]:.0%}、{CUR}では{K["tnfcur"]:.0%}。上位3ブランドで{K["top3"]:.0%}。MONTBELL: {_mbj}。{_llbj}{CUR}の前年同期({YOY})比: HELLY HANSEN {K["hh"]:+.0%}、ALLTERRAIN 81 {K["at"]:+.0%}、GOLDWIN {K["gw"]:+.0%}。別注は{PREV}数量の{K["bes"]:.0%}。'.replace('。 ','。'))),
+(TJ(f'3. Xưởng APIC dùng {_ug:.0%} ngày công đến {vm(MN[1])}, {vr(*MF)} chỉ còn {_umj:.0%}.',f'3. APICは{jm(MN[1])}まで人日の{_ug:.0%}を使用、{jr(*MF)}は{_umj:.0%}のみ。'),
+ TJ(f'Kế hoạch dùng khoảng {N_["u_now"]:.0%} ngày công từ {vm(MN[0])} đến {vm(MN[1])} (bình quân {vr(*MP)} là {N_["u26"]:.0%}). {vm(MX)}'+(' có Tết nên' if _tetX else '')+f' còn {N_["u_feb"]:.0%}. {vm(MF[0])} còn {N_["u_mar"]:.0%}, {vr(MF[0]+1,MF[1])} bình quân {_u_rest:.0%}. Để đạt mức tải 90% trong {vr(*MF)} cần thêm khoảng {N_["pcs_gap"]/1000:,.0f}k pcs. Nếu không lấp được, khoảng {VN1(N_["usd_gap"]/1e6)} triệu USD chi phí nhân công sẽ không có đơn để phân bổ. Hiện {NEXT} mới có {K["snext"]/1000:.0f}k pcs, so với {K["snext_yoy"]/1000:.0f}k pcs của {PREV}.',
+    f'{jr(*MN)}の計画は人日の約{N_["u_now"]:.0%}({jr(*MP)}平均{N_["u26"]:.0%})。{jm(MX)}は'+('テトのため' if _tetX else '')+f'{N_["u_feb"]:.0%}。{jm(MF[0])}は{N_["u_mar"]:.0%}、{jr(MF[0]+1,MF[1])}は平均{_u_rest:.0%}。{jr(*MF)}に稼働率90%を確保するには約{N_["pcs_gap"]/1000:,.0f}k pcsの追加が必要。埋められない場合、約{N_["usd_gap"]/1e4:,.0f}万USDの人件費が配賦先を失う。{NEXT}は現在{K["snext"]/1000:.0f}k pcsのみ({PREV}は{K["snext_yoy"]/1000:.0f}k pcs)。')),
+('4. Chia nhỏ lô làm tăng chi phí.',
+ TJ(f'Lô ≤300 pcs chiếm {K["lot_rows"]:.0%} số dòng đơn nhưng chỉ {K["lot_qty"]:.0%} sản lượng. Đơn giá gia công của lô này là {V(K["upc_s"])} USD/pcs, gấp {V(K["lot_x"])} lần lô 2.001–5.000 ({V(K["upc_m"])} USD/pcs), vì chưa qua đường cong học việc (chỉ đạt ~{K["eff_s"]:.0%} tốc độ tối đa). Phần "chi phí chia lô" (giá vốn theo lô sản xuất thực tế so với lô đặt hàng) cộng dồn khoảng {V(K["split"])} triệu USD qua {len(ORDER)} mùa. Tỷ lệ này là {_splv}. Tỷ lệ lô nhỏ của {PREV} là {K["small_prev"]:.0%} số dòng.',
+    f'≤300ロットはオーダー行の{K["lot_rows"]:.0%}だが数量は{K["lot_qty"]:.0%}。加工単価は{K["upc_s"]:.1f} USD/pcsで、2,001–5,000ロット({K["upc_m"]:.1f} USD/pcs)の{K["lot_x"]:.1f}倍。習熟曲線を越えられない(最大速度の約{K["eff_s"]:.0%})ため。「ロット分割コスト」(実生産ロット基準と発注ロット基準の原価差)は{len(ORDER)}シーズン累計で約{K["split"]*100:,.0f}万USD。比率は{_splj}。{PREV}の小ロット行比率は{K["small_prev"]:.0%}。')),
+(TJ(f'5. Rủi ro giao hàng tập trung ở {CUR}.',f'5. 納期リスクは{CUR}に集中。'),
+ TJ(f'Có {RK["n"]} đơn ({RK["q"]:.0f}k pcs) đang hoặc sắp sản xuất. Trong đó {RK["n8"]} đơn ({RK["q8"]:.0f}k pcs, ~{RK["p8"]:.0%}) có ETD kế hoạch trễ hơn 工場ETD từ 8 ngày trở lên, và {RK["n30"]} đơn trễ từ 30 ngày trở lên. {RK["nml"]} đơn ({RK["qml"]:.0f}k pcs) có NVL về sau ngày bắt đầu may. {RK["nsm"]} đơn chưa có phản hồi hoặc duyệt mẫu. {RK["nfe"]} đơn chưa có 工場ETD. Tỷ lệ đơn có ETD kế hoạch trễ của {CUR} là {K["late_cur"]:.0%}, so với {K["late_lo"]:.0%}–{K["late_hi"]:.0%} ở các mùa {K["late_rng"][0]}–{K["late_rng"][1]}.',
+    f'生産中/予定のオーダーは{RK["n"]}件({RK["q"]:.0f}k pcs)。うち{RK["n8"]}件({RK["q8"]:.0f}k pcs、約{RK["p8"]:.0%})は計画ETDが工場ETDより8日以上遅く、{RK["n30"]}件は30日以上遅い。{RK["nml"]}件({RK["qml"]:.0f}k pcs)は資材着が縫製開始より後。{RK["nsm"]}件はサンプル未回答/未承認。{RK["nfe"]}件は工場ETD未入力。{CUR}の計画ETD遅れ率は{K["late_cur"]:.0%}({K["late_rng"][0]}–{K["late_rng"][1]}は{K["late_lo"]:.0%}–{K["late_hi"]:.0%})。')),
+('6. Dữ liệu chưa đủ tin cậy để ra quyết định nhanh.',
+ TJ(f'{K["blank"]:.0f}k pcs không có brand. Đơn chuyền lớn (AB) ghi 2 lần, dòng thứ 2 tô chấm: {K["ndot"]} dòng / {K["qdot"]:.0f}k pcs, dễ bị cộng gấp đôi. Mã mùa vụ ghi không thống nhất. File gốc có {errc} ô lỗi công thức.'+(f' {int(o.stale.sum())} dòng {_stS} cũ vẫn còn treo lịch đến {_stE}, làm sai tải line {_stL} (đã loại khỏi phân tích).' if o.stale.any() else '')+' Cột lệch ETD cho giá trị vô nghĩa khi 工場ETD trống. Chi tiết ở sheet 7.',
+    f'{K["blank"]:.0f}k pcsにブランドなし。大ライン(AB)は2行記載され2行目は網掛け: {K["ndot"]}行 / {K["qdot"]:.0f}k pcs、2重計上の恐れ。シーズンコードの表記ゆれ。元ファイルに数式エラー{errc}セル。'+(f'{_stS}の{int(o.stale.sum())}行が{_stEj}まで残存しライン{_stL}の負荷を歪める(分析から除外)。' if o.stale.any() else '')+'工場ETD空欄時にETD差列が無意味な値になる。詳細はシート7。')),
+(TJ('7. 受注進行表 (tự dựng từ PLANTABLE): '+('3 tháng tới kín' if K['j_t1']>=0.85 else f'3 tháng tới mới phủ {K["j_t1"]:.0%}')+' nhưng phần lớn tạm tính; các tháng sau còn trống.','7. 受注進行表(PLANTABLEから自動作成): '+('今後3か月は満杯' if K['j_t1']>=0.85 else f'今後3か月の充足率は{K["j_t1"]:.0%}')+'だが大半が暫定; その後は空き。'),
+ TJ(f'{K["j_w1"]} phủ {K["j_t1"]:.0%} công suất nhưng chỉ {K["j_c1"]:.0%} là đơn đã chốt (đã chạy hoặc NVL OK). {K["j_w2"]} kể cả tạm tính chỉ phủ {K["j_t2"]:.0%} (đỉnh {K["j_pk"]:.0%} ngày {K["j_pkd"]:%d/%m}). Chi tiết và bảng 受注進行表 ở sheet 4A.',f'{K["j_w1j"]}は能力の{K["j_t1"]:.0%}が埋まっているが確定は{K["j_c1"]:.0%}のみ(稼働済み or 資材OK)。{K["j_w2j"]}は暫定込みでも{K["j_t2"]:.0%}(ピーク{K["j_pk"]:.0%}、{K["j_pkd"]:%m/%d})。詳細と受注進行表はシート4A。'))]
 r=18
 for a,b in finds:
     S1.cell(r,1,a).font=F(bold=True,size=10); S1.cell(r,2,b).font=BODY; S1.merge_cells(start_row=r,start_column=2,end_row=r,end_column=5)
@@ -594,12 +669,13 @@ for a,b in finds:
     S1.row_dimensions[r].height=max(45,14*(len(b)//78+1)); r+=1
 r+=1; S1.cell(r,1,'C. KHUYẾN NGHỊ HÀNH ĐỘNG').font=F(bold=True,size=12,color='1C5CAB'); r+=1
 hdr(S1,r,['Hành động','Nội dung','Phụ trách (đề xuất)','Thời hạn','Tác động kỳ vọng'],h=22); r+=1
-acts=[('Lấp công suất T3–T6/2027','Chốt đơn 27FW sớm, ưu tiên HELLY HANSEN, GOLDWIN và brand mới. Cân nhắc đưa đơn 27SS đang trễ sang T3 để giảm tải T1–T2.','Sales / Merchandising','Trước 15/12/2026',f'Tránh khoảng {N_["pcs_gap"]/1000:,.0f}k pcs công suất bị bỏ trống (~{VN1(N_["usd_gap"]/1e6)} triệu USD chi phí nhân công)'),
-(f'Xử lý {RK["n8"]} đơn trễ ETD ≥ 8 ngày','Họp xử lý theo danh sách ở sheet 6, ưu tiên mức "Nghiêm trọng". Các lựa chọn: tăng line hoặc tăng ca, tách lô, hoặc đàm phán lùi 工場ETD.','Kế hoạch SX + Sales','Tuần 47–48/2026',f'Bảo vệ ~{RK["q8"]:.0f}k pcs giao đúng hạn'),
+_W1=W0+pd.Timedelta(days=7)
+acts=[(TJ(f'Lấp công suất {vr(*MF)}',f'{jr(*MF)}の能力を埋める'),TJ(f'Chốt đơn {NEXT} sớm, ưu tiên brand đang tăng ({_grow_v}) và brand mới. Cân nhắc đưa đơn {CUR} đang trễ sang {vm(MF[0])} để giảm tải {vr(MN[1],MX)}.',f'{NEXT}を早期確定し、伸びているブランド({_grow_j})と新規ブランドを優先。遅れている{CUR}オーダーを{jm(MF[0])}へ移し{jr(MN[1],MX)}の負荷を下げることを検討。'),'Sales / Merchandising',TJ(f'Trước {vd(D30)}',f'{jd(D30)}まで'),f'Tránh khoảng {N_["pcs_gap"]/1000:,.0f}k pcs công suất bị bỏ trống (~{VN1(N_["usd_gap"]/1e6)} triệu USD chi phí nhân công)'),
+(f'Xử lý {RK["n8"]} đơn trễ ETD ≥ 8 ngày','Họp xử lý theo danh sách ở sheet 6, ưu tiên mức "Nghiêm trọng". Các lựa chọn: tăng line hoặc tăng ca, tách lô, hoặc đàm phán lùi 工場ETD.','Kế hoạch SX + Sales',TJ(f'Tuần {_wk(W0)}–{_wk(_W1)}/{_W1.year}',f'{_W1.year}年 第{_wk(W0)}–{_wk(_W1)}週'),f'Bảo vệ ~{RK["q8"]:.0f}k pcs giao đúng hạn'),
 ('Đẩy NVL & duyệt mẫu',f'Có {RK["nml"]} đơn NVL về sau ngày START, {RK["nmu"]} đơn NVL 未定 và {RK["nsm"]} đơn chưa duyệt mẫu.'+' Lập checklist "sẵn sàng sản xuất" 4 tuần trước START.','Mua hàng / QA mẫu','Hàng tuần','Giảm dừng line, đổi lịch'),
-('Chính sách lô tối thiểu','Đặt MOQ hoặc phụ phí cho lô ≤300 pcs. Gộp lô cùng style hoặc cùng 集約CODE. Theo dõi % chi phí chia lô theo mùa (mục tiêu ≤10%).','Ban điều hành + Sales','Áp dụng từ 27FW',f'Giảm đơn giá GC lô nhỏ (đang gấp {V(K["lot_x"])} lần)'),
-('Giảm rủi ro tập trung khách hàng','Mục tiêu brand ngoài TNF đạt ≥ 30% sản lượng. Tìm hiểu lý do MONTBELL giảm và có kế hoạch giữ khách.','Ban điều hành','Kế hoạch 2027','Ổn định doanh thu'),
-('Chuẩn hoá dữ liệu PLANTABLE','Dùng danh mục thả xuống cho mùa, brand, factory. Tách cột 別注. Sửa công thức cột S. Xoá các dòng treo. Bắt buộc nhập 工場ETD.','Kế hoạch SX / IT','30/11/2026','Báo cáo tự động, tin cậy')]
+('Chính sách lô tối thiểu','Đặt MOQ hoặc phụ phí cho lô ≤300 pcs. Gộp lô cùng style hoặc cùng 集約CODE. Theo dõi % chi phí chia lô theo mùa (mục tiêu ≤10%).','Ban điều hành + Sales',TJ(f'Áp dụng từ {NEXT}',f'{NEXT}から適用'),f'Giảm đơn giá GC lô nhỏ (đang gấp {V(K["lot_x"])} lần)'),
+('Giảm rủi ro tập trung khách hàng','Mục tiêu brand ngoài TNF đạt ≥ 30% sản lượng. Tìm hiểu lý do MONTBELL giảm và có kế hoạch giữ khách.','Ban điều hành',TJ(f'Kế hoạch {MF[0].year}',f'{MF[0].year}年計画'),'Ổn định doanh thu'),
+('Chuẩn hoá dữ liệu PLANTABLE','Dùng danh mục thả xuống cho mùa, brand, factory. Tách cột 別注. Sửa công thức cột S. Xoá các dòng treo. Bắt buộc nhập 工場ETD.','Kế hoạch SX / IT',TJ(vd(D14),jd(D14)),'Báo cáo tự động, tin cậy')]
 for a in acts:
     for j,x in enumerate(a,1):
         c=S1.cell(r,j,x); c.alignment=Alignment(wrap_text=True,vertical='top'); c.font=F(size=10,bold=(j==1))
@@ -657,40 +733,45 @@ S6R=lambda c: f"'6. Rủi ro giao hàng'!${c}${start_r+1}:${c}${end6}"
 sev_hi=fw[fw.gap<=-8]; risk_usd=float((sev_hi.qty*sev_hi.c2_upc).sum())
 
 # ---------- 1A. CEO ----------
-title(SC,'TRANG CEO – BỨC TRANH KINH DOANH & QUYẾT ĐỊNH CẦN ĐƯA RA','Đọc trong 3 phút. Số liệu liên kết trực tiếp với các sheet phân tích; ngày tham chiếu 14/11/2026.')
+title(SC,'TRANG CEO – BỨC TRANH KINH DOANH & QUYẾT ĐỊNH CẦN ĐƯA RA',TJ(f'Đọc trong 3 phút. Số liệu liên kết trực tiếp với các sheet phân tích; ngày tham chiếu {vd(REF)}.',f'3分で読める。数値は各分析シートに直接リンク; 基準日 {jd(REF)}。'))
 section(SC,4,'Bức tranh 30 giây')
-SC.cell(5,1,f'Sản lượng đi ngang quanh {V(min(K["y24"],K["y25"],K["y26"])/1e6,2)}–{V(max(K["y24"],K["y25"],K["y26"])/1e6,2)} triệu pcs/năm; mùa 27SS {K["g27"]:+.0%} so với 26SS. Nhà máy kín lịch đến T1/2027, nhưng từ T3/2027 gần như chưa có đơn: cần thêm khoảng {N_["pcs_gap"]/1000:,.0f}k pcs, nếu không ~{VN1(N_["usd_gap"]/1e6)} triệu USD chi phí nhân công không có đơn để phân bổ. TNF chiếm {K["tnf"]:.0%} sản lượng. Lô nhỏ đắt gấp {V(K["lot_x"])} lần. Khoảng {RK["p8"]:.0%} sản lượng sắp sản xuất có ETD kế hoạch trễ từ 8 ngày trở lên.')
+_ymin=min(q for _,q in K['Y'])/1e6; _ymax=max(q for _,q in K['Y'])/1e6
+SC.cell(5,1,TJ(f'Sản lượng dao động {V(_ymin,2)}–{V(_ymax,2)} triệu pcs/năm ({_LY}: {_gLY:+.0%}); mùa {CUR} {K["gcur"]:+.0%} so với {YOY}. Nhà máy dùng {_ug:.0%} ngày công đến {vm(MN[1])}, nhưng {vr(*MF)} mới dùng {_umj:.0%}: cần thêm khoảng {N_["pcs_gap"]/1000:,.0f}k pcs, nếu không ~{VN1(N_["usd_gap"]/1e6)} triệu USD chi phí nhân công không có đơn để phân bổ. TNF chiếm {K["tnf"]:.0%} sản lượng. Lô nhỏ đắt gấp {V(K["lot_x"])} lần. Khoảng {RK["p8"]:.0%} sản lượng sắp sản xuất có ETD kế hoạch trễ từ 8 ngày trở lên.',
+  f'数量は年{_ymin:.2f}–{_ymax:.2f}百万pcsで推移({_LY}年: {_gLY:+.0%}); {CUR}は{YOY}比{K["gcur"]:+.0%}。工場は{jm(MN[1])}まで人日の{_ug:.0%}を使用、しかし{jr(*MF)}は{_umj:.0%}のみ: 約{N_["pcs_gap"]/1000:,.0f}k pcsの追加が必要で、埋められなければ約{N_["usd_gap"]/1e4:,.0f}万USDの人件費が配賦先を失う。TNFが数量の{K["tnf"]:.0%}。小ロットは単価{K["lot_x"]:.1f}倍。生産予定数量の約{RK["p8"]:.0%}が計画ETD 8日以上遅れ。'))
 SC.merge_cells('A5:E5'); SC['A5'].alignment=Alignment(wrap_text=True,vertical='top'); SC['A5'].font=F(size=11); SC.row_dimensions[5].height=62
 section(SC,7,'Chỉ số sức khoẻ kinh doanh')
-y26=yr+5
-ce=[('Sản lượng năm 2026 (pcs)',f"='2. Mùa vụ'!B{y26}",NUM,f"='2. Mùa vụ'!C{y26}",PCT,'so với 2025','Ổn định','good'),
-('Sản lượng mùa 27SS (pcs)',"='2. Mùa vụ'!D13",NUM,"='2. Mùa vụ'!E13",PCT,'so với 26SS','Giảm','warning'),
-('Chi phí gia công năm 2026 (USD)',f"='2. Mùa vụ'!E{y26}",USD,f"='2. Mùa vụ'!E{y26}/'2. Mùa vụ'!B{y26}",USD2,'USD/pcs bình quân','Theo dõi','good'),
-('Tỷ lệ sử dụng nhà máy T11/2026–T1/2027',"="+CAP['u_now'],'0%',"="+CAP['u26'],'0%','bình quân T1–T10/2026','Kín lịch','good'),
-('Tỷ lệ sử dụng nhà máy T3–T6/2027',"="+CAP['u_mj'],'0%',"="+CAP['pcs_gap'],NUM,'pcs cần bổ sung để đạt 90%','Thiếu đơn','critical'),
-('Chi phí nhân công chưa có đơn T3–T6/2027 (USD)',"="+CAP['usd_gap'],USD,None,None,'nếu không lấp được công suất','Rủi ro tài chính','critical'),
+_st=lambda g,ok,bad: (TJ(ok[0],ok[1]),'good') if g>-0.03 else (TJ(bad[0],bad[1]),'warning')
+ce=[(TJ(f'Sản lượng năm {_LY} (pcs)',f'{_LY}年の数量(pcs)'),f"='2. Mùa vụ'!B{ROW_LY}",NUM,f"='2. Mùa vụ'!C{ROW_LY}",PCT,TJ(f'so với {_PY}',f'{_PY}年比'),*_st(_gLY,('Ổn định','安定'),('Giảm','減少'))),
+(TJ(f'Sản lượng mùa {CUR} (pcs)',f'{CUR}の数量(pcs)'),f"='2. Mùa vụ'!D{ROW_CUR}",NUM,f"='2. Mùa vụ'!E{ROW_CUR}",PCT,TJ(f'so với {YOY}',f'{YOY}比'),*_st(K['gcur'],('Ổn định','安定'),('Giảm','減少'))),
+(TJ(f'Chi phí gia công năm {_LY} (USD)',f'{_LY}年の加工費(USD)'),f"='2. Mùa vụ'!E{ROW_LY}",USD,f"='2. Mùa vụ'!E{ROW_LY}/'2. Mùa vụ'!B{ROW_LY}",USD2,'USD/pcs bình quân','Theo dõi','good'),
+(TJ(f'Tỷ lệ sử dụng nhà máy {vr(*MN)}',f'工場稼働率 {jr(*MN)}'),"="+CAP['u_now'],'0%',"="+CAP['u26'],'0%',TJ(f'bình quân {vr(*MP)}',f'{jr(*MP)}平均'),*((TJ('Kín lịch','満杯'),'good') if _ug>=0.9 else (TJ('Còn trống','空きあり'),'warning'))),
+(TJ(f'Tỷ lệ sử dụng nhà máy {vr(*MF)}',f'工場稼働率 {jr(*MF)}'),"="+CAP['u_mj'],'0%',"="+CAP['pcs_gap'],NUM,'pcs cần bổ sung để đạt 90%',*((TJ('Thiếu đơn','受注不足'),'critical') if _umj<0.75 else ((TJ('Còn thiếu ít','やや不足'),'warning') if _umj<0.9 else (TJ('Đủ đơn','受注十分'),'good')))),
+(TJ(f'Chi phí nhân công chưa có đơn {vr(*MF)} (USD)',f'受注のない人件費 {jr(*MF)}(USD)'),"="+CAP['usd_gap'],USD,None,None,'nếu không lấp được công suất','Rủi ro tài chính','critical' if N_['usd_gap']>0 else 'good'),
 ('Tỷ trọng TNF trong sản lượng',f"='3. Khách hàng'!D{rt+3}",PCT,f"='3. Khách hàng'!D{rt+4}",PCT,'Top 3 brand','Tập trung cao','serious'),
-('Chi phí chia lô mùa 27SS (USD)',"='2. Mùa vụ'!J13",USD,"='2. Mùa vụ'!K13",PCT,'% trên chi phí gia công','Đang cải thiện','good'),
+(TJ(f'Chi phí chia lô mùa {CUR} (USD)',f'{CUR}のロット分割コスト(USD)'),f"='2. Mùa vụ'!J{ROW_CUR}",USD,f"='2. Mùa vụ'!K{ROW_CUR}",PCT,'% trên chi phí gia công',*((TJ('Đang cải thiện','改善中'),'good') if _spl1<_spl0 else (TJ('Đang tăng','上昇中'),'serious'))),
 ('Sản lượng sắp SX trễ ETD ≥ 8 ngày (pcs)',"='6. Rủi ro giao hàng'!E7+'6. Rủi ro giao hàng'!E8",NUM,f'=SUMIFS({S6R("T")},{S6R("O")},"Nghiêm trọng")+SUMIFS({S6R("T")},{S6R("O")},"Cao")',USD,'giá trị gia công bị ảnh hưởng','Rủi ro uy tín','critical')]
 r=kpi_table(SC,8,ce)+2
-section(SC,r,'Xu hướng 4 năm'); r+=1
+section(SC,r,TJ(f'Xu hướng {len(YR4)} năm',f'{len(YR4)}年の推移')); r+=1
 hdr(SC,r,['Năm','Sản lượng (pcs)','Tăng/giảm','Chi phí gia công (USD)','Chi phí chia lô (USD)'],h=22)
-for k in range(4):
+for k in range(len(YR4)):
     rr_=r+1+k; src=yr+2+k
     SC.cell(rr_,1,f"='2. Mùa vụ'!A{src}"); SC.cell(rr_,2,f"='2. Mùa vụ'!B{src}"); SC.cell(rr_,3,f"='2. Mùa vụ'!C{src}"); SC.cell(rr_,4,f"='2. Mùa vụ'!E{src}"); SC.cell(rr_,5,f"='2. Mùa vụ'!F{src}")
     for c,fm in [(2,NUM),(3,PCT),(4,USD),(5,USD)]: SC.cell(rr_,c).number_format=fm
     for c in range(1,6): SC.cell(rr_,c).font=GREEN
-body(SC,r+1,r+4,1,5); trend_r=r; r+=6
+body(SC,r+1,r+len(YR4),1,5); trend_r=r; r+=len(YR4)+2
 section(SC,r,'Danh mục khách hàng (pcs)'); r+=1
-hdr(SC,r,['Brand','2025 (SS+FW)','2026 (SS+FW)','27SS','Xu hướng 27SS vs 26SS'],h=22)
+hdr(SC,r,['Brand',f'{_PY} (SS+FW)',f'{_LY} (SS+FW)',CUR,TJ(f'Xu hướng {CUR} vs {YOY}',f'{CUR}対{YOY}の傾向')],h=22)
+_kc=lambda s: CL(2+ORDER.index(s)) if s in ORDER else None
 brands=['TNF','MONTBELL','HELLY HANSEN','GOLDWIN','ALLTERRAIN 81','TETON BROS']
 bi={b:5+k for k,b in enumerate(top+['(trống)'])}
 for k,b in enumerate(brands):
     rr_=r+1+k; br_=bi.get(b)
     SC.cell(rr_,1,b)
     if br_:
-        SC.cell(rr_,2,f"='3. Khách hàng'!F{br_}+'3. Khách hàng'!G{br_}"); SC.cell(rr_,3,f"='3. Khách hàng'!H{br_}+'3. Khách hàng'!I{br_}")
-        SC.cell(rr_,4,f"='3. Khách hàng'!J{br_}"); SC.cell(rr_,5,f"=IFERROR('3. Khách hàng'!J{br_}/'3. Khách hàng'!H{br_}-1,\"Mới\")")
+        for _c,_y in ((2,_PY),(3,_LY)):
+            _cs=[x for x in (_kc(f'{str(_y)[2:]}SS'),_kc(f'{str(_y)[2:]}FW')) if x]
+            SC.cell(rr_,_c,'='+'+'.join(f"'3. Khách hàng'!{x}{br_}" for x in _cs) if _cs else 0)
+        SC.cell(rr_,4,f"='3. Khách hàng'!{_kc(CUR)}{br_}"); SC.cell(rr_,5,f"=IFERROR('3. Khách hàng'!{_kc(CUR)}{br_}/'3. Khách hàng'!{_kc(YOY)}{br_}-1,\"Mới\")" if _kc(YOY) else 'Mới')
     for c,fm in [(2,NUM),(3,NUM),(4,NUM),(5,PCT)]: SC.cell(rr_,c).number_format=fm; SC.cell(rr_,c).font=GREEN
     SC.cell(rr_,1).font=F(bold=True,size=10)
 body(SC,r+1,r+len(brands),1,5)
@@ -698,32 +779,32 @@ SC.conditional_formatting.add(f'E{r+1}:E{r+len(brands)}',FormulaRule(formula=[f'
 SC.conditional_formatting.add(f'E{r+1}:E{r+len(brands)}',FormulaRule(formula=[f'AND(ISNUMBER(E{r+1}),E{r+1}>0.2)'],fill=PatternFill('solid',fgColor='CFEFCF')))
 r+=len(brands)+2
 section(SC,r,'Quyết định cần CEO phê duyệt'); r+=1
-dec=[('1. Lấp công suất T3–T6/2027',f'Duyệt mục tiêu chốt khoảng {N_["pcs_gap"]/1000:,.0f}k pcs đơn 27FW trước 15/12/2026. Cho phép giá linh hoạt (giảm giá gia công) cho đơn lấp tháng thấp điểm, ưu tiên brand đang tăng (HELLY HANSEN, ALLTERRAIN 81) và lấy lại sản lượng GOLDWIN.','Phương án dự phòng: tạm điều chuyển nhân lực, cho nghỉ phép bù, hoặc nhận gia công ngắn hạn.'),
-('2. Chính sách lô tối thiểu',f'Áp dụng MOQ hoặc phụ phí cho lô ≤300 pcs từ 27FW. Lô này chiếm {K["lot_rows"]:.0%} số đơn nhưng chỉ {K["lot_qty"]:.0%} sản lượng, với đơn giá gia công gấp {V(K["lot_x"])} lần.','Mục tiêu: chi phí chia lô ≤10% chi phí gia công.'),
-('3. Đa dạng hoá khách hàng','Đặt mục tiêu brand ngoài TNF ≥30% sản lượng năm 2027. Giao Sales tìm hiểu lý do MONTBELL giảm về 0 và lập kế hoạch giữ khách.',f'Rủi ro: một khách hàng chiếm {K["tnf"]:.0%} ({K["tnf27"]:.0%} riêng 27SS).'),
-('4. Xử lý đơn 27SS trễ',f'Phê duyệt ngân sách tăng ca hoặc thêm line để kéo các đơn trễ ≥8 ngày (~{sev_hi.qty.sum()/1000:,.0f}k pcs, ~{VN1(risk_usd/1e6)} triệu USD giá trị gia công) về đúng hạn. Song song, đàm phán lùi 工場ETD với khách.','So sánh chi phí tăng ca với rủi ro phạt hoặc mất đơn.'),
+dec=[(TJ(f'1. Lấp công suất {vr(*MF)}',f'1. {jr(*MF)}の能力を埋める'),TJ(f'Duyệt mục tiêu chốt khoảng {N_["pcs_gap"]/1000:,.0f}k pcs đơn {NEXT} trước {vd(D30)}. Cho phép giá linh hoạt (giảm giá gia công) cho đơn lấp tháng thấp điểm, ưu tiên brand đang tăng ({_grow_v}).',f'{jd(D30)}までに{NEXT} 約{N_["pcs_gap"]/1000:,.0f}k pcsの確定を目標として承認。閑散月を埋めるオーダーには柔軟な価格(加工賃の値引き)を認め、伸びているブランド({_grow_j})を優先。'),'Phương án dự phòng: tạm điều chuyển nhân lực, cho nghỉ phép bù, hoặc nhận gia công ngắn hạn.'),
+('2. Chính sách lô tối thiểu',TJ(f'Áp dụng MOQ hoặc phụ phí cho lô ≤300 pcs từ {NEXT}. Lô này chiếm {K["lot_rows"]:.0%} số đơn nhưng chỉ {K["lot_qty"]:.0%} sản lượng, với đơn giá gia công gấp {V(K["lot_x"])} lần.',f'{NEXT}から≤300ロットにMOQまたは割増料金を適用。オーダー数の{K["lot_rows"]:.0%}だが数量は{K["lot_qty"]:.0%}、加工単価は{K["lot_x"]:.1f}倍。'),'Mục tiêu: chi phí chia lô ≤10% chi phí gia công.'),
+('3. Đa dạng hoá khách hàng',TJ(f'Đặt mục tiêu brand ngoài TNF ≥30% sản lượng năm {MF[0].year}. Giao Sales tìm hiểu lý do MONTBELL giảm và lập kế hoạch giữ khách.',f'{MF[0].year}年はTNF以外のブランドを数量の30%以上とする目標を設定。MONTBELL減少の理由を営業が調査し、顧客維持計画を作成。'),TJ(f'Rủi ro: một khách hàng chiếm {K["tnf"]:.0%} ({K["tnfcur"]:.0%} riêng {CUR}).',f'リスク: 1顧客が{K["tnf"]:.0%}({CUR}では{K["tnfcur"]:.0%})。')),
+(TJ(f'4. Xử lý đơn {CUR} trễ',f'4. {CUR}の遅延オーダーへの対応'),f'Phê duyệt ngân sách tăng ca hoặc thêm line để kéo các đơn trễ ≥8 ngày (~{sev_hi.qty.sum()/1000:,.0f}k pcs, ~{VN1(risk_usd/1e6)} triệu USD giá trị gia công) về đúng hạn. Song song, đàm phán lùi 工場ETD với khách.','So sánh chi phí tăng ca với rủi ro phạt hoặc mất đơn.'),
 ('5. Chuẩn hoá dữ liệu kế hoạch','Giao Kế hoạch SX chuẩn hoá file PLANTABLE (danh mục, công thức, xoá dòng treo) để báo cáo này cập nhật hàng tuần.','Chi phí thấp, giúp ra quyết định nhanh.')]
 r=table_rows(SC,r,['Quyết định','Nội dung đề xuất','Ghi chú / phương án'],dec,heights=48,spans=[(1,1),(2,4),(5,5)])
 widths(SC,[40,40,26,24,30]); SC.sheet_view.showGridLines=False
 cc=BarChart(); cc.type='col'; cc.title='Sản lượng theo năm (pcs)'; cc.y_axis.numFmt='#,##0'
-cc.add_data(Reference(SC,min_col=2,min_row=trend_r,max_row=trend_r+4),titles_from_data=True); cc.set_categories(Reference(SC,min_col=1,min_row=trend_r+1,max_row=trend_r+4))
+cc.add_data(Reference(SC,min_col=2,min_row=trend_r,max_row=trend_r+len(YR4)),titles_from_data=True); cc.set_categories(Reference(SC,min_col=1,min_row=trend_r+1,max_row=trend_r+len(YR4)))
 cc.series[0].graphicalProperties.solidFill='2A78D6'; cc.series[0].graphicalProperties.line.noFill=True; cc.legend=None; cc.gapWidth=60; cc.height=7; cc.width=13; chart_fix(cc); SC.add_chart(cc,'G7')
 
 # ---------- 1B. GĐ Nhà máy ----------
-title(SG,'TRANG GIÁM ĐỐC NHÀ MÁY – CÔNG SUẤT, NHÂN LỰC, HIỆU SUẤT','Xưởng APIC: 30 line thường × 32 CN = 960 CN may (line nhỏ 小ロットライン = 16 CN). Ngày tham chiếu 14/11/2026.')
+title(SG,'TRANG GIÁM ĐỐC NHÀ MÁY – CÔNG SUẤT, NHÂN LỰC, HIỆU SUẤT',TJ(f'Xưởng APIC: 30 line thường × 32 CN = 960 CN may (line nhỏ 小ロットライン = 16 CN). Ngày tham chiếu {vd(REF)}.',f'APIC工場: 通常30ライン × 32人 = 縫製960人(小ロットライン = 16人)。基準日 {jd(REF)}。'))
 section(SG,4,'Chỉ số vận hành')
-i26a,i26b=IX[P('2026-01')],IX[P('2026-10')]
-ge=[('Tỷ lệ sử dụng ngày công T11/2026–T1/2027',"="+CAP['u_now'],'0%',"="+CAP['u26'],'0%','bình quân T1–T10/2026','Kín lịch','good'),
-('Tỷ lệ sử dụng T2/2027 (Tết)',"="+CAP['u_feb'],'0%',None,None,'Tết Nguyên đán 06/02/2027','Lập kế hoạch Tết','warning'),
-('Tỷ lệ sử dụng T3–T6/2027',"="+CAP['u_mj'],'0%',"="+CAP['wd_gap'],NUM,'công-ngày cần bổ sung','Thiếu đơn','critical'),
-('Hiệu suất yêu cầu bình quân 2026 (giờ chuẩn / giờ công)',f"=SUM('4. Công suất'!H{i26a}:H{i26b})/(SUM('4. Công suất'!D{i26a}:D{i26b})*8)",'0%',None,None,'giờ chuẩn theo SAM / giờ công kế hoạch','Theo dõi','warning'),
-('Số mã hàng bắt đầu bình quân / tháng 2026',f"=AVERAGE('4. Công suất'!J{i26a}:J{i26b})",'0',f"=AVERAGE('4. Công suất'!J{i26a}:J{i26b})*32/'Phương pháp'!$C$5",'0.0','lần đổi mã / line / tháng','Đổi mã nhiều','serious'),
-('Số đơn chạy song song / line / ngày (2026)',"="+CAP['over'],'0.00',None,None,'nhiều đơn cùng lúc trên 1 line','Theo dõi','warning'),
+i26a,i26b=IX[MP[0]],IX[MP[1]]
+ge=[(TJ(f'Tỷ lệ sử dụng ngày công {vr(*MN)}',f'人日稼働率 {jr(*MN)}'),"="+CAP['u_now'],'0%',"="+CAP['u26'],'0%',TJ(f'bình quân {vr(*MP)}',f'{jr(*MP)}平均'),*((TJ('Kín lịch','満杯'),'good') if _ug>=0.9 else (TJ('Còn trống','空きあり'),'warning'))),
+(TJ(f'Tỷ lệ sử dụng {vm(MX)}'+(' (Tết)' if _tetX else ''),f'稼働率 {jm(MX)}'+('(テト)' if _tetX else '')),"="+CAP['u_feb'],'0%',None,None,TJ(f'Tết Nguyên đán {vd(TETD)}' if _tetX else 'tháng thứ 4 kể từ ngày tham chiếu',f'旧正月 {jd(TETD)}' if _tetX else '基準日から4か月目'),*((TJ('Lập kế hoạch Tết','テト計画'),'warning') if _tetX else (TJ('Theo dõi','注視'),'warning'))),
+(TJ(f'Tỷ lệ sử dụng {vr(*MF)}',f'稼働率 {jr(*MF)}'),"="+CAP['u_mj'],'0%',"="+CAP['wd_gap'],NUM,'công-ngày cần bổ sung',*((TJ('Thiếu đơn','受注不足'),'critical') if _umj<0.75 else ((TJ('Còn thiếu ít','やや不足'),'warning') if _umj<0.9 else (TJ('Đủ đơn','受注十分'),'good')))),
+(TJ(f'Hiệu suất yêu cầu bình quân {vr(*MP)} (giờ chuẩn / giờ công)',f'必要効率平均 {jr(*MP)}(標準時間 / 工数)'),f"=SUM('4. Công suất'!H{i26a}:H{i26b})/(SUM('4. Công suất'!D{i26a}:D{i26b})*8)",'0%',None,None,'giờ chuẩn theo SAM / giờ công kế hoạch','Theo dõi','warning'),
+(TJ(f'Số mã hàng bắt đầu bình quân / tháng ({vr(*MP)})',f'月平均の投入品番数({jr(*MP)})'),f"=AVERAGE('4. Công suất'!J{i26a}:J{i26b})",'0',f"=AVERAGE('4. Công suất'!J{i26a}:J{i26b})*32/'Phương pháp'!$C$5",'0.0','lần đổi mã / line / tháng','Đổi mã nhiều','serious'),
+(TJ(f'Số đơn chạy song song / line / ngày ({vr(*MP)})',f'並行オーダー数 / ライン / 日({jr(*MP)})'),"="+CAP['over'],'0.00',None,None,'nhiều đơn cùng lúc trên 1 line','Theo dõi','warning'),
 ('Hiệu suất lô ≤300 pcs (平均日産/MAX)',"='5. Chi phí & Lô'!H5",'0%',"='5. Chi phí & Lô'!H9",'0%','lô 2.001–5.000','Mất năng suất','serious')]
 r=kpi_table(SG,5,ge,note=(4,7),stat=(8,10))+2
 section(SG,r,'Bản đồ tải theo line (tỷ lệ sử dụng ngày công theo tháng)'); r+=1
 NOTE(SG,r,'Line thường = 32 CN (sửa được ở cột B). Line nhỏ 小ロットライン (vd 14A1, 14A2) = 16 CN, được tính vào line mẹ (14A). Đơn chạy chung AB chia đều cho A và B. Tỷ lệ = công-ngày có đơn / (32 × ngày làm việc). Line nhỏ có đơn tính 16 CN.'); r+=1
-hm_months=list(pd.period_range('2026-11','2027-06',freq='M'))
+hm_months=list(pd.period_range(m0,m0+7,freq='M'))
 hdr(SG,r,['Line','Định biên (CN)']+[m.strftime('%m/%Y') for m in hm_months]+['Đơn còn lại','SL còn lại (pcs)','Line trống từ ngày','Cấu hình đơn sắp tới'],h=32)
 hr0=r+1
 lines=[(float(l),h) for l in range(1,16) for h in ('A','B')]
@@ -746,13 +827,13 @@ hr1=hr0+len(lines)-1
 body(SG,hr0,hr1,1,6+len(hm_months))
 from openpyxl.formatting.rule import ColorScaleRule
 SG.conditional_formatting.add(f'C{hr0}:{CL(2+len(hm_months))}{hr1}',ColorScaleRule(start_type='num',start_value=0,start_color='FFFFFF',end_type='num',end_value=1.1,end_color='3987E5'))
-SG.conditional_formatting.add(f'{CL(5+len(hm_months))}{hr0}:{CL(5+len(hm_months))}{hr1}',FormulaRule(formula=[f"AND(ISNUMBER({CL(5+len(hm_months))}{hr0}),{CL(5+len(hm_months))}{hr0}<DATE(2027,3,15))"],fill=PatternFill('solid',fgColor='F6C9C9')))
-r=hr1+1; NOTE(SG,r,'Cột "Line trống từ ngày" tô đỏ = line hết đơn trước 15/03/2027, cần giao đơn 27FW sớm nhất.'); r+=1
+SG.conditional_formatting.add(f'{CL(5+len(hm_months))}{hr0}:{CL(5+len(hm_months))}{hr1}',FormulaRule(formula=[f"AND(ISNUMBER({CL(5+len(hm_months))}{hr0}),{CL(5+len(hm_months))}{hr0}<DATE({LIM.year},{LIM.month},{LIM.day}))"],fill=PatternFill('solid',fgColor='F6C9C9')))
+r=hr1+1; NOTE(SG,r,TJ(f'Cột "Line trống từ ngày" tô đỏ = line hết đơn trước {vd(LIM)}, cần giao đơn {NEXT} sớm nhất.',f'「空き開始日」列の赤 = {jd(LIM)}前に受注が切れるライン。{NEXT}オーダーを最優先で割付。')); r+=1
 r+=1
-section(SG,r,'Hiệu quả theo cụm line (A+B) – các đơn bắt đầu T1–T10/2026'); r+=1
+section(SG,r,TJ(f'Hiệu quả theo cụm line (A+B) – các đơn bắt đầu {vr(*MP)}',f'ラインクラスター(A+B)別効率 – {jr(*MP)}開始オーダー')); r+=1
 hdr(SG,r,['Cụm line','Số đơn','Sản lượng (pcs)','Giờ chuẩn','SAM TB (giây/sp)','Lô TB (pcs)','CP gia công (USD)','Đơn giá GC (USD/pcs)','Hiệu suất lô TB'],h=32)
 pr0=r+1
-D1,D2='DATE(2026,1,1)','DATE(2026,11,1)'
+D1,D2=f'DATE({MP[0].year},{MP[0].month},1)',f'DATE({m0.year},{m0.month},1)'
 for k in range(15):
     rr_=pr0+k; ln=k+1
     cond=f'{R("C")},"APIC",{R("D")},{ln},{R("P")},">="&{D1},{R("P")},"<"&{D2},{R("AK")},"<>Y"'
@@ -770,17 +851,18 @@ for c in range(1,10): SG.cell(pr1+1,c).fill=TOT_FILL; SG.cell(pr1+1,c).font=F(bo
 SG.conditional_formatting.add(f'H{pr0}:H{pr1}',ColorScaleRule(start_type='min',start_color='FFFFFF',end_type='max',end_color='EB6834'))
 r=pr1+2; NOTE(SG,r,'Đơn giá GC cao thường do SAM cao (hàng phức tạp) hoặc lô nhỏ. Cụm 14 chạy toàn line nhỏ (14A1, 14A2, 14B1, 14B2); các cụm 3, 9, 13, 15 cũng thường chia line nhỏ.'); r+=2
 section(SG,r,'Việc Giám đốc nhà máy cần làm'); r+=1
-gact=[('Lập kế hoạch nhân lực T3–T6/2027',f'Với tải hiện tại chỉ {N_["u_mar"]:.0%} ở T3 và gần 0 từ T4, cần chuẩn bị kịch bản: (a) có đơn 27FW, (b) thiếu đơn thì bố trí nghỉ phép, đào tạo đa kỹ năng, chuyển line. Báo cáo CEO trước 30/11.','Trước 30/11/2026'),
-('Kế hoạch Tết 2027',f'T11/2026–T1/2027 tải ~{N_["u_now"]:.0%}, còn T2 bị Tết cắt ngày. Chốt lịch nghỉ, tăng ca trước Tết, ưu tiên đơn có 工場ETD trước Tết.','Trước 15/12/2026'),
+_DL=REF+pd.Timedelta(days=16)
+gact=[(TJ(f'Lập kế hoạch nhân lực {vr(*MF)}',f'{jr(*MF)}の人員計画'),TJ(f'Với tải hiện tại chỉ {N_["u_mar"]:.0%} ở {vm(MF[0])} và bình quân {_u_rest:.0%} ở {vr(MF[0]+1,MF[1])}, cần chuẩn bị kịch bản: (a) có đơn {NEXT}, (b) thiếu đơn thì bố trí nghỉ phép, đào tạo đa kỹ năng, chuyển line. Báo cáo CEO trước {_DL:%d/%m}.',f'{jm(MF[0])}の負荷は{N_["u_mar"]:.0%}、{jr(MF[0]+1,MF[1])}は平均{_u_rest:.0%}。シナリオを準備: (a) {NEXT}受注がある場合、(b) 不足する場合は有給消化、多能工訓練、ライン移動。{_DL:%m/%d}までにCEOへ報告。'),TJ(f'Trước {vd(_DL)}',f'{jd(_DL)}まで'))]+([
+(TJ(f'Kế hoạch Tết {TETD.year}',f'{TETD.year}年テト計画'),TJ(f'{vr(*MN)} tải ~{N_["u_now"]:.0%}, còn {vm(TETD.to_period("M"))} bị Tết cắt ngày. Chốt lịch nghỉ, tăng ca trước Tết, ưu tiên đơn có 工場ETD trước Tết.',f'{jr(*MN)}の負荷は約{N_["u_now"]:.0%}、{jm(TETD.to_period("M"))}はテトで稼働日が減る。休暇日程を確定し、テト前の残業を計画、テト前の工場ETDのオーダーを優先。'),TJ(f'Trước {vd(D30)}',f'{jd(D30)}まで'))] if TETD is not None else [])+[
 ('Giảm số lần đổi mã','Khoảng 2 lần đổi mã / line / tháng (mỗi line 32 CN). Gom lô cùng style hoặc cùng 集約CODE vào một line. Dành line nhỏ 小ロットライン (14A1, 14A2…) cho lô ≤300.','Liên tục'),
 ('Kiểm soát đơn chạy song song','Nhiều line chạy 2 đơn cùng lúc (song song AB, A với A1/A2). Theo dõi năng suất thực tế từng đơn và cân đối nhân lực giữa các đơn.','Hàng tháng'),
-('Năng suất lô nhỏ',f'Lô ≤300 chỉ đạt ~{K["eff_s"]:.0%} tốc độ tối đa.'+' Áp dụng mẫu chuẩn hoá, cử tổ trưởng kèm line và giảm thời gian học việc.','Từ 27FW')]
+('Năng suất lô nhỏ',f'Lô ≤300 chỉ đạt ~{K["eff_s"]:.0%} tốc độ tối đa.'+' Áp dụng mẫu chuẩn hoá, cử tổ trưởng kèm line và giảm thời gian học việc.',TJ(f'Từ {NEXT}',f'{NEXT}から'))]
 r=table_rows(SG,r,['Việc','Nội dung','Thời hạn'],gact,heights=36,spans=[(1,1),(2,10),(11,13)])
 widths(SG,[44,13]+[11]*len(hm_months)+[9,12,13,30]); SG.sheet_view.showGridLines=False
 
 # ---------- 1C. QL Sản xuất ----------
 title(SQ,'TRANG QUẢN LÝ SẢN XUẤT – LỊCH LINE & ĐỘ SẴN SÀNG ĐƠN HÀNG','Dùng cho họp sản xuất hằng tuần. Lịch theo tuần (bắt đầu thứ Hai) và danh sách đơn bắt đầu trong 6 tuần tới.')
-H=6; W0=pd.Timestamp('2026-11-16')
+H=6
 nx=fw[(fw.start>=REF)&(fw.start<REF+pd.Timedelta(weeks=H))].sort_values(['start','factory','line'])
 section(SQ,4,'Tình trạng 6 tuần tới')
 lr0=4+6+2+2+1+len(lines)+1+2  # readiness list header row
@@ -794,7 +876,7 @@ qe=[('Số đơn bắt đầu trong 6 tuần',f'=COUNTA({RL("C")})',NUM,f'=SUM({
 r=kpi_table(SQ,4,qe,note=(4,6),stat=(7,9))
 # fix kpi references to B5/B6 rows: kpi rows start at 5
 r+=2
-section(SQ,r,f'Lịch line theo tuần (16 tuần từ {W0:%d/%m/%Y})'); r+=1
+section(SQ,r,TJ(f'Lịch line theo tuần (16 tuần từ {W0:%d/%m/%Y})',f'週別ライン計画 ({W0:%Y/%m/%d}から16週)')); r+=1
 NOTE(SQ,r,'Mỗi ô hiển thị style có SL lớn nhất đang chạy trong tuần trên line đó ([A1] = line nhỏ 小ロットライン; +n = thêm n đơn khác). Đỏ = có đơn trễ ETD ≥30 ngày hoặc NVL về sau START. Cam = trễ 8–29 ngày hoặc NVL 未定. Xanh nhạt = đang chạy bình thường. Tím = chỉ chạy hàng SMS (mẫu chào hàng, hỗ trợ chuyền mẫu). Xám = line trống.'); r+=1
 weeks=[W0+pd.Timedelta(weeks=i) for i in range(16)]
 hdr(SQ,r,['Line']+[f'{w:%d/%m}' for w in weeks],h=22); g0=r+1
@@ -858,7 +940,7 @@ SQ.freeze_panes='B5' if False else None
 QL_LR0=lr0
 
 # ---------- 0. Mục lục ----------
-title(SX,'MỤC LỤC – BÁO CÁO ĐIỀU HÀNH KẾ HOẠCH SẢN XUẤT','Nguồn: APIC P-Plan 2026 (2026-11-13), sheet PLANTABLE (原価) 2026年. Ngày tham chiếu 14/11/2026. Bấm vào tên sheet để mở.')
+title(SX,'MỤC LỤC – BÁO CÁO ĐIỀU HÀNH KẾ HOẠCH SẢN XUẤT',TJ(f'Nguồn: APIC P-Plan ({PL_DATE:%Y-%m-%d}), sheet PLANTABLE (原価). Ngày tham chiếu {vd(REF)}. Bấm vào tên sheet để mở.',f'出典: APIC P-Plan({PL_DATE:%Y-%m-%d})、シート PLANTABLE (原価)。基準日 {jd(REF)}。シート名をクリックで移動。'))
 hdr(SX,4,['Người đọc','Đọc trước','Đọc thêm khi cần','Câu hỏi được trả lời'],h=22)
 idx=[('CEO','1A. CEO','1. Tóm tắt điều hành; 2A. So sánh mùa; 3. Khách hàng','Kinh doanh đang đi về đâu? Rủi ro tài chính nào? Cần quyết định gì?'),
 ('Giám đốc nhà máy','1B. GĐ Nhà máy','4. Công suất; 4A. 受注進行表; 2A. So sánh mùa','Nhà máy đủ hay thiếu đơn? Line nào trống, khi nào? Nhân lực, Tết, hiệu suất?'),
@@ -882,10 +964,10 @@ widths(SX,[24,24,38,60]); SX.sheet_view.showGridLines=False
 
 # ---------- 8. So sánh mùa (thống kê đa chiều) ----------
 S8=wb.create_sheet('2A. So sánh mùa')
-title(S8,'Thống kê & so sánh theo mùa, nhãn hàng, quy mô lô, thời gian chế tạo','Mùa trước = mùa liền kề trước (27SS so với 26FW). Cùng kỳ = cùng mùa năm trước (27SS so với 26SS). Chỉ hàng sản xuất: đã bỏ dòng chấm (chuyền lớn ghi 2 lần) và hàng SMS. Đổi 3 ô chữ xanh để so sánh mùa khác.')
-S8['A4']='Mùa phân tích'; S8['C4']='27SS'; S8['A5']='Mùa trước'; S8['C5']='26FW'; S8['A6']='Cùng kỳ năm trước'; S8['C6']='26SS'
+title(S8,'Thống kê & so sánh theo mùa, nhãn hàng, quy mô lô, thời gian chế tạo',TJ(f'Mùa trước = mùa liền kề trước ({CUR} so với {PREV}). Cùng kỳ = cùng mùa năm trước ({CUR} so với {YOY}). Chỉ hàng sản xuất: đã bỏ dòng chấm (chuyền lớn ghi 2 lần) và hàng SMS. Đổi 3 ô chữ xanh để so sánh mùa khác.',f'前シーズン = 直前のシーズン({CUR}対{PREV})。前年同期 = 前年の同シーズン({CUR}対{YOY})。生産品のみ: 網掛け行(大ラインの2行記載)とSMS品を除外。青字の3セルを変更すると他シーズンと比較可能。'))
+S8['A4']='Mùa phân tích'; S8['C4']=CUR; S8['A5']='Mùa trước'; S8['C5']=PREV; S8['A6']='Cùng kỳ năm trước'; S8['C6']=YOY
 for r_ in (4,5,6): S8.cell(r_,1).font=F(bold=True,size=10); S8.cell(r_,3).font=F(bold=True,size=11,color='0000FF'); S8.cell(r_,3).fill=PatternFill('solid',fgColor='FFF2CC'); S8.cell(r_,3).border=BOX
-S8['D4']='Gõ mã mùa: 23SS … 27FW'; S8['D4'].font=F(italic=True,size=9,color='52514E')
+S8['D4']=TJ(f'Gõ mã mùa: {ORDER[0]} … {ORDER[-1]}',f'シーズンコードを入力: {ORDER[0]} … {ORDER[-1]}'); S8['D4'].font=F(italic=True,size=9,color='52514E')
 M_,P_,C_='$C$4','$C$5','$C$6'
 def SQ_(crit,extra=''): return f'SUMIFS({R("M")},{R("B")},{crit}{extra})'
 def CN_(crit,extra=''): return f'COUNTIFS({R("B")},{crit}{extra})'
@@ -921,9 +1003,10 @@ for col in ('E','F'):
 r=a1+1; NOTE(S8,r,'Δ của các dòng % là chênh lệch điểm phần trăm. Đỏ = giảm >10%, xanh = tăng >10% (với chi phí/đơn giá, tăng là bất lợi).'); r+=2
 # ---- B. theo nhãn hàng ----
 section(S8,r,'B. Theo nhãn hàng (brand)'); r+=1
-hb=['Brand (top 12 của 25SS–27FW)','SL mùa phân tích','SL mùa trước','SL cùng kỳ','Δ vs mùa trước','Δ vs cùng kỳ','Tỷ trọng (mùa phân tích)','SAM TB (giây) – phân tích','SAM TB (giây) – cùng kỳ','Đơn giá GC – phân tích','Đơn giá GC – cùng kỳ','Lô TB – phân tích','Lô TB – cùng kỳ']
+_T12=[_sname(i) for i in range(_sord(CUR)-4,_sord(CUR)+2)]
+hb=[TJ(f'Brand (top 12 của {_T12[0]}–{_T12[-1]})',f'ブランド({_T12[0]}–{_T12[-1]}の上位12)'),'SL mùa phân tích','SL mùa trước','SL cùng kỳ','Δ vs mùa trước','Δ vs cùng kỳ','Tỷ trọng (mùa phân tích)','SAM TB (giây) – phân tích','SAM TB (giây) – cùng kỳ','Đơn giá GC – phân tích','Đơn giá GC – cùng kỳ','Lô TB – phân tích','Lô TB – cùng kỳ']
 hdr(S8,r,hb,h=45); b0=r+1
-top12=[b for b in o[o.season.isin(['25SS','25FW','26SS','26FW','27SS','27FW'])].groupby('brand').qty.sum().sort_values(ascending=False).index if b!='(trống)'][:12]+['(trống)']
+top12=[b for b in o[o.season.isin(_T12)].groupby('brand').qty.sum().sort_values(ascending=False).index if b!='(trống)'][:12]+['(trống)']
 for k_,b in enumerate(top12):
     rr_=b0+k_; S8.cell(rr_,1,b).font=F(bold=True,size=10)
     g=f',{R("G")},$A{rr_}'
@@ -992,7 +1075,7 @@ for k_,(lab,fn,nf) in enumerate(zrows):
         else: v_=fn(sn)
         S8.cell(rr_,2+j_,v_).number_format=nf
 z1=z0+len(zrows)-1; body(S8,z0,z1,1,1+len(ORDER))
-r=z1+1; NOTE(S8,r,'27FW mới bắt đầu nhận đơn nên chưa so sánh được.')
+r=z1+1; NOTE(S8,r,TJ(f'{NEXT} mới bắt đầu nhận đơn nên chưa so sánh được.',f'{NEXT}は受注開始直後のため比較不可。'))
 widths(S8,[30,13,13,13,12,12,12,12,12,12,12,12,12]); S8.freeze_panes='B7'; S8.sheet_view.showGridLines=False
 
 # ---------- 4A. 受注進行表 – tự dựng từ PLANTABLE ----------
@@ -1105,7 +1188,7 @@ _i1a,_i1b,_i2a,_i2b=_ix(_w1[0]),_ix(_w1[1]),_ix(_w2[0]),_ix(_w2[1])
 _prev=JTR[JTR.date<=REF-pd.Timedelta(days=21)]
 je=[(f'Độ phủ {_wl(_w1)} (gồm tạm tính)',f'=SUM(D{_i1a}:E{_i1b})/SUM(C{_i1a}:C{_i1b})','0%',f'=SUM(D{_i1a}:D{_i1b})/SUM(C{_i1a}:C{_i1b})','0%','riêng phần đã chốt','Kín nhưng chủ yếu tạm tính','warning'),
 (f'Độ phủ {_wl(_w2)} (gồm tạm tính)',f'=SUM(D{_i2a}:E{_i2b})/SUM(C{_i2a}:C{_i2b})','0%',float(_prev.t2.iloc[-1]) if len(_prev) and pd.notna(_prev.t2.iloc[-1]) else None,'0%',f'bản chụp {(_prev.date.iloc[-1] if len(_prev) else REF):%d/%m/%Y}','Thiếu đơn','critical'),
-(f'Line-ngày còn trống {_wl(_w2)}',f'=SUM(F{_i2a}:F{_i2b})',NUM,f"=SUM(F{_i2a}:F{_i2b})*32*"+CAP['prod'],NUM,'≈ pcs (theo năng suất 2026)','Cần đơn mới','critical'),
+(f'Line-ngày còn trống {_wl(_w2)}',f'=SUM(F{_i2a}:F{_i2b})',NUM,f"=SUM(F{_i2a}:F{_i2b})*32*"+CAP['prod'],NUM,TJ(f'≈ pcs (theo năng suất {vr(*MP)})',f'≈ pcs({jr(*MP)}の生産性ベース)'),'Cần đơn mới','critical'),
 (f'Số line (32 CN) hết đơn trước {_lim:%d/%m/%Y}',f'=COUNTIFS($E${c0}:$E${c1},"<"&DATE({_lim.year},{_lim.month},{_lim.day}))','0',None,None,'trên 30 line','Ưu tiên giao đơn','serious'),
 (f'Tỷ trọng tạm tính trong {_wl(_w1)}',f'=SUM(E{_i1a}:E{_i1b})/SUM(D{_i1a}:E{_i1b})','0%',None,None,'đơn chưa chốt (chữ đỏ)','Cần chốt đơn','serious')]
 kpi_table(SJ,4,je,note=(4,7),stat=(8,10))
@@ -1191,7 +1274,7 @@ wb.save(OUT); print('saved', OUT, len(fw))
 import importlib.util, os
 _spec=importlib.util.spec_from_file_location('ja_tr',os.path.join(os.path.dirname(os.path.abspath(__file__)),'ja_tr.py'))
 ja_tr=importlib.util.module_from_spec(_spec); _spec.loader.exec_module(ja_tr)
-ja_tr.translate_wb(wb,dict(JN=JN,N_=N_,RK=RK,K=K,N_ADJ1=N_ADJ1,q8k=sev_hi.qty.sum()/1000,risk_usd=risk_usd))
+ja_tr.translate_wb(wb,dict(JN=JN,N_=N_,RK=RK,K=K,N_ADJ1=N_ADJ1,q8k=sev_hi.qty.sum()/1000,risk_usd=risk_usd,DYN=DYN))
 OUT_JP=OUT.replace('.xlsx','_JP.xlsx').replace('Bao_cao_dieu_hanh','Keiei_Report')
 for _n,_w in [('4A. 受注進行表',{'A':34}),('1. エグゼクティブサマリー',{'A':54}),('1A. CEO',{'A':50}),('1B. 工場長',{'A':50,'N':34}),('1C. 生産管理',{'A':40}),('2. シーズン別',{'A':12}),('前提・定義',{'A':40}),('7. データ品質',{'A':34})]:
     for _c,_x in _w.items(): wb[_n].column_dimensions[_c].width=_x

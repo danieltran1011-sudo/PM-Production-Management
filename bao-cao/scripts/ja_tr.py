@@ -137,7 +137,7 @@ EX = {
  'File gốc lưu ngày 2026-11-13; phân tích lấy 2026-11-14 làm "hôm nay".': '元ファイル保存日 2026-11-13; 分析では2026-11-14を「本日」とする。',
  'Bằng 平均日産 / 日産MAX (giá vốn 2) – lô càng nhỏ càng không đạt tốc độ tối đa': '平均日産 / 日産MAX (原価2) – ロットが小さいほど最大速度に届かない',
  'Nhà máy đủ hay thiếu đơn? Line nào trống, khi nào? Nhân lực, Tết, hiệu suất?': '受注は足りているか? どのラインがいつ空くか? 要員、テト、効率は?',
- 'Ánh xạ cột (sheet gốc "PLANTABLE (原価) 2026年", header dòng 9, dữ liệu từ dòng 10)': '列対応(元シート「PLANTABLE (原価) 2026年」、見出し9行目、データ10行目から)',
+ 'Ánh xạ cột (sheet gốc PLANTABLE, header dòng 9, dữ liệu từ dòng 10)': '列対応(元シートPLANTABLE、見出し9行目、データ10行目から)',
  'Không phân bổ được doanh thu/chi phí theo khách hàng (gồm đơn HH26-103, mẫu SMS).': '顧客別に売上/費用を配分できない(HH26-103、SMSサンプル等)。',
  'Nguồn: sheet Data (SUMIFS/COUNTIFS). Số style & lô trung vị tính sẵn từ dữ liệu sạch.': '出典: データシート(SUMIFS/COUNTIFS)。品番数とロット中央値はクレンジング済みデータから算出。',
  'Gửi Sales danh sách đơn ETD trễ ≥8 ngày và đơn thiếu 工場ETD để thống nhất ngày giao mới.': 'ETD 8日以上遅れと工場ETD未入力のリストを営業に送り、新納期を合意する。',
@@ -344,15 +344,11 @@ def _re_rules(ctx):
         (r'^T\d+/\d+–T\d+/\d+ phủ \d+% công suất nhưng chỉ', lambda m: f'{K["j_w1"]}は能力の{K["j_t1"]:.0%}が埋まっているが確定は{K["j_c1"]:.0%}のみ(稼働済み or 資材OK)。{K["j_w2"]}は暫定込みでも{K["j_t2"]:.0%}(ピーク{K["j_pk"]:.0%}、{K["j_pkd"]:%m/%d})。詳細と受注進行表はシート4A。'),
         (r'^▲ Lô nhỏ đắt gấp', lambda m: f'▲ 小ロットは約{V1(K["lot_x"])}倍の単価'),
         (r'^Giảm đơn giá GC lô nhỏ', lambda m: f'小ロット加工単価の削減(現在{V1(K["lot_x"])}倍)'),
-        (r'^Rủi ro: một khách hàng chiếm', lambda m: f'リスク: 1顧客が{K["tnf"]:.0%}(27SSでは{K["tnf27"]:.0%})。'),
         (r'^Áp dụng MOQ hoặc phụ phí cho lô ≤300 pcs từ 27FW', lambda m: f'27FWから≤300ロットにMOQまたは割増料金を適用。オーダー数の{K["lot_rows"]:.0%}だが数量は{K["lot_qty"]:.0%}、加工単価は{V1(K["lot_x"])}倍。'),
         (r'^Lô ≤300 chỉ đạt', lambda m: f'≤300ロットは最大速度の約{K["eff_s"]:.0%}しか出ない。標準化サンプル、班長の張り付き、習熟期間短縮を実施。'),
         (r'^Sản lượng \(pcs\) theo brand × mùa', lambda m: f'ブランド × シーズン別数量(pcs)。「その他」= 残り。ブランド空欄 = {K["blank"]:.0f}k pcs(シート7参照)。'),
         (r'^(\d+) dòng / ([\d,]+) pcs có ô QTY nền chấm', lambda m: f'{m.group(1)}行 / {m.group(2)} pcsのQTYセルが網掛け(主に大ラインABの2行目)'),
         (r'^Báo cáo: không cộng SL dòng chấm', lambda m: f'レポート: 網掛け行の数量は加算せず、ライン占有の計算のみに使用; {ctx["N_ADJ1"]}行の原価1ロットを再計算。元ファイル: 2行目のQTYを0にするかSUMIFから除外。'),
-        (r'^Sản lượng năm 2024 đạt', lambda m: f'2024年は{K["y24"]/1000:.0f}k pcs、2025年は{K["y25"]/1000:.0f}k pcs({K["g25"]:+.0%})、2026年は{K["y26"]/1000:.0f}k pcs({K["g26"]:+.0%})。27SSは現時点{K["s27"]/1000:.0f}k pcs(26SS比{K["g27"]:+.0%})。FWはSSよりはるかに複雑(SAM 約{K["samFW_lo"]:,.0f}–{K["samFW_hi"]:,.0f}秒/枚 vs SS 約{K["samSS_lo"]:,.0f}–{K["samSS_hi"]:,.0f}秒/枚)なため、年間標準時間は約{V1(K["h_lo"])}–{V1(K["h_hi"])}百万時間。能力はpcsではなく標準時間で測るべき。大ラインの2重計上を避けるため網掛け{K["ndot"]}行({K["qdot"]:.0f}k pcs)を除外し、サンプルライン支援のSMS品{K["nsms"]}行({K["qsms"]:,.0f} pcs)は別集計。'),
-        (r'^TNF chiếm', lambda m: f'TNFが総数量の{K["tnf"]:.0%}、27SSでは{K["tnf27"]:.0%}。上位3ブランドで{K["top3"]:.0%}。MONTBELLは急減: {K["mb"][0]:.0f}k pcs (24FW) → {K["mb"][1]:.0f}k (25FW) → {K["mb"][2]:.0f}k (26FW) → 27SSは{K["mb"][3]:.0f}k。LL.BEANは25SSで終了。27SSの前年同期(26SS)比: HELLY HANSEN {K["hh"]:+.0%}、ALLTERRAIN 81 {K["at"]:+.0%}、一方GOLDWINは{K["gw"]:+.0%}。別注は0%から数量の{K["bes26"]:.0%}へ(26FW)。'),
-        (r'^Lô ≤300 pcs chiếm', lambda m: f'≤300ロットはオーダー行の{K["lot_rows"]:.0%}だが数量は{K["lot_qty"]:.0%}。加工単価は{V1(K["upc_s"])} USD/pcsで、2,001–5,000ロット({V1(K["upc_m"])} USD/pcs)の{V1(K["lot_x"])}倍。習熟曲線を越えられない(最大速度の約{K["eff_s"]:.0%})ため。「ロット分割コスト」(実生産ロット基準と発注ロット基準の原価差)は10シーズン累計で約{K["split"]*100:,.0f}万USD。比率は25SS {K["sp25"]:.0%}、26FW {K["sp26fw"]:.0%}、27SS {K["sp27"]:.0%}。ただし26FWは小ロット行が{K["small26fw"]:.0%}に増加。'),
         (r'^\d+k pcs không có brand', lambda m: f'{K["blank"]:.0f}k pcsにブランドなし。大ライン(AB)は2行記載され2行目は網掛け: {K["ndot"]}行 / {K["qdot"]:.0f}k pcs、2重計上の恐れ。シーズンコードの表記ゆれ。元ファイルに数式エラー139セル。23SSの9行が2027年2月まで残存しライン7の負荷を歪める(分析から除外)。工場ETD空欄時にETD差列が無意味な値になる。詳細はシート7。'),
         (r'^Thường \+ line nhỏ: (.*)$', lambda m: '通常＋小ロット: ' + m.group(1)),
         (r'^Line nhỏ: (.*)$', lambda m: '小ロット: ' + m.group(1)),
@@ -371,9 +367,6 @@ def _re_rules(ctx):
         (r'^Bảo vệ ~(\d+)k pcs giao đúng hạn$', lambda m: f'約{m.group(1)}k pcsの納期を守る'),
         (r'^Tránh khoảng (\d+)k pcs', lambda m: f'約{m.group(1)}k pcs分の能力の空き(人件費 約{man(N["usd_gap"])}USD)を回避'),
         (r'^Có (\d+) đơn NVL về sau ngày START', lambda m: f'資材着がSTARTより後のオーダー{RK["nml"]}件、資材未定{RK["nmu"]}件、サンプル未承認{RK["nsm"]}件。START 4週間前に「生産準備」チェックリストを運用。'),
-        (r'^Có (\d+) đơn \(', lambda m: f'生産中/予定のオーダーは{RK["n"]}件({RK["q"]:.0f}k pcs)。うち{RK["n8"]}件({RK["q8"]:.0f}k pcs、約{RK["p8"]:.0%})は計画ETDが工場ETDより8日以上遅く、{RK["n30"]}件は30日以上遅い。{RK["nml"]}件({RK["qml"]:.0f}k pcs)は資材着が縫製開始より後。{RK["nsm"]}件はサンプル未回答/未承認。{RK["nfe"]}件は工場ETD未入力。27SSの計画ETD遅れ率は{K["late27"]:.0%}で、24FW–26FWの{K["late_lo"]:.0%}–{K["late_hi"]:.0%}を上回る。'),
-        (r'^Kế hoạch dùng khoảng', lambda m: f'2026年11月–2027年1月の計画は人日の約{N["u_now"]:.0%}(2026年平均{N["u26"]:.0%})。2027年2月はテトのため{N["u_feb"]:.0%}。3月は{N["u_mar"]:.0%}、4–6月はほぼ受注なし。3–6月に稼働率90%を確保するには約{N["pcs_gap"]/1000:,.0f}k pcsの追加が必要。埋められない場合、約{man(N["usd_gap"])}USDの人件費が配賦先を失う。27FWは現在{K["s27fw"]/1000:.0f}k pcsのみ(26FWは{K["s26fw"]/1000:.0f}k pcs)。'),
-        (r'^Sản lượng đi ngang quanh', lambda m: f'数量は年{min(K["y24"],K["y25"],K["y26"])/1e6:.2f}–{max(K["y24"],K["y25"],K["y26"])/1e6:.2f}百万pcsで横ばい; 27SSは26SS比{K["g27"]:+.0%}。工場は2027年1月まで満稼働だが、3月以降はほぼ受注がない: 約{N["pcs_gap"]/1000:,.0f}k pcsの追加が必要で、埋められなければ約{man(N["usd_gap"])}USDの人件費が配賦先を失う。TNFが数量の{K["tnf"]:.0%}。小ロットは単価{V1(K["lot_x"])}倍。生産予定数量の約{RK["p8"]:.0%}が計画ETD 8日以上遅れ。'),
         (r'^Duyệt mục tiêu chốt khoảng', lambda m: f'2026/12/15までに27FW 約{N["pcs_gap"]/1000:,.0f}k pcsの確定を目標として承認。閑散月を埋めるオーダーには柔軟な価格(加工賃の値引き)を認め、伸びているブランド(HELLY HANSEN、ALLTERRAIN 81)を優先し、GOLDWINの数量回復を図る。'),
         (r'^Phê duyệt ngân sách tăng ca', lambda m: f'ETD 8日以上遅れのオーダー(約{ctx["q8k"]:.0f}k pcs、加工金額 約{man(ctx["risk_usd"])}USD)を納期内に戻すための残業・ライン増の予算を承認。並行して顧客と工場ETDの延期を交渉。'),
         (r'^Với tải hiện tại chỉ', lambda m: f'3月の負荷は{N["u_mar"]:.0%}、4月以降はほぼ0。シナリオを準備: (a) 27FW受注がある場合、(b) 不足する場合は有給消化、多能工訓練、ライン移動。11/30までにCEOへ報告。'),
@@ -383,8 +376,11 @@ def _re_rules(ctx):
 
 def tr(s, ctx):
     if not isinstance(s, str): return s
+    D = ctx.get('DYN', {})
+    if s in D: return D[s]
     if s in EX: return EX[s]
     for sym in ('✔ ', '▲ ', '● '):
+        if s.startswith(sym) and s[2:] in D: return sym + D[s[2:]]
         if s.startswith(sym) and s[2:] in EX: return sym + EX[s[2:]]
     for pat, fn in _re_rules(ctx):
         m = re.match(pat, s, flags=re.S)
