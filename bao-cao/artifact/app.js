@@ -392,13 +392,21 @@
 
   // ------------------------------------------------------------ Excel
   async function exportExcel() {
-    const L = T(), V = st.V; if (!V || !st.dl || !window.ExcelJS) return;
+    const L = T(), V = st.V; if (!V || !st.dl) return;
+    if (!window.ExcelJS) { status(L.excelLib, 'warn'); return; }
     status(L.excelBusy);
     try {
       const wb = new window.ExcelJS.Workbook(); wb.creator = 'APIC report';
       const font = { name: st.lang === 'vi' ? 'Arial' : 'Meiryo UI', size: 10 };
+      // Excel cấm * ? : \ / [ ] trong tên sheet, tối đa 31 ký tự, không trùng tên
+      const used = new Set();
+      const sheetName = name => {
+        const base = String(name).replace(/[*?:\\/\[\]]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Sheet';
+        let n = base, k = 2; while (used.has(n.toLowerCase())) { const sfx = ' (' + k++ + ')'; n = base.slice(0, 31 - sfx.length) + sfx; }
+        used.add(n.toLowerCase()); return n;
+      };
       const addSheet = (name, head, rows, widths) => {
-        const ws = wb.addWorksheet(name.slice(0, 31)); ws.addRow(head);
+        const ws = wb.addWorksheet(sheetName(name)); ws.addRow(head);
         ws.getRow(1).eachCell(c => { c.font = Object.assign({}, font, { bold: true, color: { argb: 'FFFFFFFF' } }); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1C5CAB' } }; c.alignment = { wrapText: true, vertical: 'middle' }; });
         for (const r of rows) ws.addRow(r).eachCell(c => { c.font = font; });
         ws.columns.forEach((col, i) => { col.width = (widths && widths[i]) || 14; }); ws.views = [{ state: 'frozen', ySplit: 1 }]; return ws;
@@ -414,7 +422,7 @@
       addSheet(L.heatTitle, [L.line, ...ms, L.orders, L.qty, L.freeFrom, L.smallLines], V.heat.map(h => [h.line, ...h.cells, h.n, h.qty, D(h.freeFrom), h.small.join(', ')]), [8]);
       const J = V.juchu;
       addSheet('受注進行表 ' + L.month, [L.month, L.wd, L.capacity, L.conf, L.tent, L.empty, L.confShare, L.totShare], J.mon.map(m => [ml(m.mi), m.wd, m.cap, m.conf, m.tot - m.conf, Math.max(m.cap - m.tot, 0), m.conf / m.cap, m.tot / m.cap]));
-      const gws = wb.addWorksheet('受注進行表'); gws.addRow([L.line, ...J.per.map(p => p[2])]); gws.getRow(1).font = Object.assign({}, font, { bold: true });
+      const gws = wb.addWorksheet(sheetName('受注進行表')); gws.addRow([L.line, ...J.per.map(p => p[2])]); gws.getRow(1).font = Object.assign({}, font, { bold: true });
       for (let ln = 1; ln <= 15; ln++) for (const h of ['A', 'B']) { const row = gws.addRow([ln + h, ...J.per.map((p, j) => { const c = J.grid[`${ln}|${h}|${j}`]; return c ? c.lab + (c.small ? '*' : '') : ''; })]);
         J.per.forEach((p, j) => { const c = J.grid[`${ln}|${h}|${j}`]; if (!c) return; const cell = row.getCell(j + 2); cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c.lab.includes('_SMS') ? 'FFE4DEF7' : c.lab[0] === 'S' ? 'FFDCE9F9' : 'FFD9F2D9' } }; cell.font = Object.assign({}, font, { size: 8, color: { argb: c.tent ? 'FFD03B3B' : 'FF1F1F1F' }, bold: true }); }); }
       gws.columns.forEach((c, i) => { c.width = i ? 12 : 8; });
@@ -425,7 +433,12 @@
       const buf = await wb.xlsx.writeBuffer();
       await st.dl.save({ filename: `${st.lang === 'vi' ? 'Bao_cao_dieu_hanh' : 'Keiei_Report'}_${PE.iso(V.ref)}.xlsx`, data: new Blob([buf]) });
       status(L.excelDone, 'ok');
-    } catch (e) { status(e && e.code === 'declined' ? '' : (L.excelNo + (e && e.message ? ' (' + e.message + ')' : '')), e && e.code === 'declined' ? 'info' : 'warn'); }
+    } catch (e) {
+      const code = e && e.code;
+      if (code === 'declined') { status(''); return; }
+      const msg = code === 'rate_limited' ? L.excelBusyPrompt : (['unavailable', 'not_granted', 'capability_disabled', 'capability_removed', 'extension_not_enabled'].includes(code) ? L.excelNo : L.excelErr);
+      status(msg + (e && e.message ? ' (' + e.message + ')' : ''), 'warn');
+    }
   }
 
   // ------------------------------------------------------------ khởi động

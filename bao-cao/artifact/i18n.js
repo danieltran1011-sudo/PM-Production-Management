@@ -38,7 +38,7 @@ window.I18N = {
     filter: 'Lọc', all: 'Tất cả', search: 'Tìm style / brand', riskTitle: 'Đơn đang/sắp sản xuất', shown: 'đang hiện',
     dqTitle: 'Chất lượng dữ liệu', methodTitle: 'Phương pháp', issue: 'Vấn đề', scale: 'Quy mô', fix: 'Đề xuất',
     noDb: 'Không kết nối được kho dữ liệu chung: báo cáo vẫn chạy nhưng không lưu lịch sử.', none: '—',
-    excelBusy: 'Đang tạo file Excel…', excelDone: 'Đã tạo file Excel.', excelNo: 'Trang này không cho tải file trong chế độ xem hiện tại.',
+    excelBusy: 'Đang tạo file Excel…', excelDone: 'Đã tạo file Excel.', excelNo: 'Trang này không cho tải file trong chế độ xem hiện tại.', excelErr: 'Lỗi khi tạo file Excel', excelLib: 'Chưa tải được thư viện Excel (kiểm tra kết nối mạng rồi tải lại trang).', excelBusyPrompt: 'Đang có một hộp xác nhận tải file mở, hãy xử lý nó trước.',
   },
   ja: {
     appTitle: 'APIC 経営レポート', appSub: 'PLANTABLEファイルから自動作成',
@@ -78,6 +78,6 @@ window.I18N = {
     filter: '絞込', all: 'すべて', search: '品番 / ブランド検索', riskTitle: '生産中 / 予定オーダー', shown: '件表示',
     dqTitle: 'データ品質', methodTitle: '前提・定義', issue: '問題', scale: '規模', fix: '対策',
     noDb: '共有データに接続できません: レポートは動作しますが履歴は保存されません。', none: '—',
-    excelBusy: 'Excel作成中…', excelDone: 'Excelを作成しました。', excelNo: 'この表示ではダウンロードできません。',
+    excelBusy: 'Excel作成中…', excelDone: 'Excelを作成しました。', excelNo: 'この表示ではダウンロードできません。', excelErr: 'Excel作成エラー', excelLib: 'Excelライブラリを読み込めません(通信を確認しページを再読み込み)。', excelBusyPrompt: 'ダウンロード確認ダイアログが開いています。先に操作してください。',
   },
 };
