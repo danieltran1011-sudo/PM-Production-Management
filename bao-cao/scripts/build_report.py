@@ -57,7 +57,8 @@ import json, os
 _HERE=os.path.dirname(os.path.abspath(__file__))
 DOT=set(int(k) for k in json.load(open(os.path.join(WORKDIR,'dotted.json'))))
 _raw=pd.read_pickle(os.path.join(WORKDIR,'raw.pkl')).set_index('row')
-o['P_code']=o.row.map(_raw['P']); o['I_code']=o.row.map(_raw['I'])
+_code=lambda x: None if x is None or (isinstance(x,float) and np.isnan(x)) else (str(int(x)) if isinstance(x,(int,float)) and float(x).is_integer() else str(x))  # 1102560 và '1102560' là cùng mã (như engine.js)
+o['P_code']=o.row.map(_raw['P']).map(_code); o['I_code']=o.row.map(_raw['I']).map(_code)
 o['dotted']=o.row.isin(DOT); o['qty_raw']=o.qty
 _nd=o[~o.dotted]
 def _ucalc(AP,SAM,W):
@@ -272,7 +273,7 @@ def v(x):
     return x
 def sv(x):
     if isinstance(x,(dt.datetime,pd.Timestamp)): return v(pd.Timestamp(x)) if x.year>2000 else None
-    if isinstance(x,str): return x.replace('\n',' ')
+    if isinstance(x,str): return x.replace('\r\n',' ').replace('\r',' ').replace('\n',' ').strip() or None
     return None
 N=len(o)
 for i,r in enumerate(o.itertuples(),2):

@@ -38,19 +38,29 @@ def read_dotted(path):
 def clean(df):
     def s(x):
         if x is None or (isinstance(x, float) and np.isnan(x)): return None
-        return unicodedata.normalize('NFKC', str(x)).replace('\n', ' ').replace('"', '').strip() or None
+        return unicodedata.normalize('NFKC', str(x)).replace('\r\n', ' ').replace('\r', ' ').replace('\n', ' ').replace('"', '').strip() or None
     def num(x):
         if isinstance(x, (int, float)) and not isinstance(x, bool) and not (isinstance(x, float) and np.isnan(x)): return float(x)
         return np.nan
     def date(x):
         if isinstance(x, (dt.datetime, pd.Timestamp)) and not pd.isna(x) and x.year >= 2015: return pd.Timestamp(x)
+        # ngày ghi dạng số serial Excel (ô không định dạng ngày) – giống engine.js: 42000 < x < 80000
+        if isinstance(x, (int, float)) and not isinstance(x, bool) and 42000 < x < 80000:
+            return pd.Timestamp('1899-12-30') + pd.Timedelta(days=int(round(x)))
         return pd.NaT
+    def gap(x):
+        # cột S = U − AJ; ô bị định dạng ngày thì openpyxl trả datetime 1900 → đổi lại số serial
+        if isinstance(x, (dt.datetime, pd.Timestamp, dt.time)) and not pd.isna(x):
+            from openpyxl.utils.datetime import to_excel
+            x = to_excel(x)  # serial 0 (định dạng ngày/giờ) → time(0,0) → 0
+        if isinstance(x, (int, float)) and not isinstance(x, bool) and float(x).is_integer(): return float(x)
+        return np.nan
     d = df[df.Q.notna() | df.I.notna()].copy()
     o = pd.DataFrame({'row': d.row})
     o['season'] = d.A.map(s); o['factory'] = d.B.map(s); o['line'] = d.C.map(num); o['part'] = d.D.map(s)
     o['workers'] = d.E.map(num); o['brand_raw'] = d.G.map(s); o['contract'] = d.H.map(s); o['style'] = d.I.map(s)
     o['item'] = d.M.map(s); o['qty'] = d.Q.map(num); o['cust_date'] = d.R.map(date)
-    o['etd_gap'] = d.S.map(lambda x: float(x) if isinstance(x, int) and not isinstance(x, bool) else np.nan)
+    o['etd_gap'] = d.S.map(gap)
     o['fac_etd'] = d.U.map(date); o['mat_eta'] = d.W.map(date); o['input_ok'] = d.X.map(date)
     o['input_txt'] = d.X.map(lambda x: x if isinstance(x, str) else None)
     o['smp_sent'] = d.Z; o['smp_reply'] = d.AA; o['smp_stage'] = d.AB.map(s)

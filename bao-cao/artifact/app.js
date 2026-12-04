@@ -381,6 +381,7 @@
       if (head.exists && !st.V) {
         const h = head.data(); const V = {};
         for (const k of h.parts) { const p = await st.db.doc('reports/latest-' + k).get(); if (p.exists) Object.assign(V, k === 'core' ? JSON.parse(p.data().json) : JSON.parse(p.data().json)); }
+        PE.joinRows(V);
         if (V.v && !st.V) { st.V = V; render(); }
       }
     } catch (e) { status(T().noDb, 'warn'); }
@@ -528,6 +529,33 @@
         let span = 0; for (let c = 1; c <= 8; c++) span += S.ws.getColumn(c).width;
         const cjk = st.lang === 'ja' ? 1.9 : 1.05;
         for (const [r, len, size] of S.paras) S.ws.getRow(r).height = Math.max(15, (size + 5) * Math.ceil(len * cjk * size / 10 / Math.max(span, 40)));
+      }
+      // ---- sheet Data: từng dòng đơn
+      {
+        const ws = wb.addWorksheet(sheetName(L.dataSheet), { views: [{ state: 'frozen', ySplit: 2, xSplit: 2 }] });
+        const n0 = ws.getCell(1, 1); n0.value = V.rows ? L.dataNote : L.dataOld; n0.font = ft({ italic: true, size: 9, color: { argb: V.rows ? 'FF52514E' : 'FFD03B3B' } });
+        const hr = ws.getRow(2); L.dataCols.forEach((h, i) => { const c = hr.getCell(i + 1); c.value = h; c.font = ft({ bold: true, color: { argb: 'FFFFFFFF' }, size: 9 }); c.fill = fill('FF1C5CAB'); c.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' }; c.border = BOX; });
+        hr.height = 42;
+        if (V.rows) {
+          const D = d => (d == null ? null : new Date(d * PE.DAY));
+          const day = d => (typeof d === 'number' && d > 16000 && d < 40000 ? new Date(d * PE.DAY) : d);
+          const YES = st.lang === 'vi' ? 'Có' : '有';
+          for (const x of V.rows) {
+            const rw = ws.addRow([x[0], L.dataKinds[x[1]] || x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9] ? 'Y' : null, x[10], x[11], x[12], x[13], x[14], x[15], x[16],
+              D(x[17]), D(x[18]), D(x[19]), D(x[20]), x[21], D(x[22]), day(x[23]), x[24], day(x[25]), day(x[26]), x[27], x[28], x[29], x[30], x[31], x[32], x[33],
+              x[34] == null ? null : L.lotBands[x[34]], x[35], x[36] ? YES : null, x[37] ? [...String(x[37])].map(i => L.dataDq[+i]).join('; ') : null, x[38] ? 'Y' : null, x[39], x[40],
+              x[41] == null ? null : L.samBands[x[41]], x[42] == null ? null : L.dayBands[x[42]]]);
+            rw.font = ft({ size: 9 }); if (x[1] !== 'P') rw.getCell(2).fill = fill(x[1] === 'S' ? 'FFE4DEF7' : 'FFE5E5E5');
+          }
+          const fmt = { 5: '0', 7: '0', 14: '#,##0', 15: '#,##0', 16: '#,##0', 17: '#,##0.0', 22: '0', 28: '#,##0', 29: '#,##0', 30: '0.00', 31: '0.00', 32: '#,##0', 33: '#,##0', 34: '#,##0', 36: '0%', 41: '0' };
+          const dcol = [18, 19, 20, 21, 23, 24, 26, 27];
+          const DF = st.lang === 'vi' ? 'dd/mm/yyyy' : 'yyyy/mm/dd';
+          for (const [c, f] of Object.entries(fmt)) ws.getColumn(+c).numFmt = f;
+          for (const c of dcol) ws.getColumn(c).numFmt = DF;
+          ws.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2 + V.rows.length, column: L.dataCols.length } };
+        }
+        const wd = [7, 9, 7, 7, 5, 6, 6, 16, 14, 5, 12, 14, 26, 9, 10, 9, 10, 11, 11, 11, 11, 8, 11, 11, 9, 11, 11, 9, 9, 9, 9, 11, 11, 11, 11, 8, 8, 30, 8, 8, 8, 16, 12];
+        wd.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
       }
       const buf = await wb.xlsx.writeBuffer();
       await st.dl.save({ filename: `${st.lang === 'vi' ? 'Bao_cao_dieu_hanh' : 'Keiei_Report'}_${PE.iso(V.ref)}.xlsx`, data: new Blob([buf]) });

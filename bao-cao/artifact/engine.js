@@ -81,7 +81,7 @@
 
   // ---------------------------------------------------------------- làm sạch
   const nfkc = s => (s == null ? null : String(s).normalize('NFKC'));
-  const S = x => { if (x == null || typeof x === 'object') return null; const t = nfkc(x).replace(/\n/g, ' ').replace(/"/g, '').trim(); return t || null; };
+  const S = x => { if (x == null || typeof x === 'object') return null; const t = nfkc(x).replace(/\r\n|\r|\n/g, ' ').replace(/"/g, '').trim(); return t || null; };
   const N = x => (typeof x === 'number' && isFinite(x) ? x : NaN);
   const D = x => (typeof x === 'number' && x > 42000 && x < 80000 ? dFromSerial(x) : null); // ≥ 2015
   const ORDER_ALL = s => { const m = /^(\d\d)(SS|FW)$/.exec(s || ''); return m ? (+m[1]) * 2 + (m[2] === 'FW' ? 1 : 0) : -1; };
@@ -101,7 +101,7 @@
         contract: S(x.H), style: S(x.I), item: S(x.M), qty: N(x.Q), qtyRaw: N(x.Q),
         etdGap: typeof x.S === 'number' && Number.isInteger(x.S) ? x.S : NaN,
         facEtd: D(x.U), matEta: D(x.W), inputOk: D(x.X), inputTxt: typeof x.X === 'string' ? x.X : null,
-        smpReply: x.AA, smpStage: S(x.AB), sam: N(x.AC), start: D(x.AH), end: D(x.AI), etdPlan: D(x.AJ),
+        smpSent: x.Z, smpReply: x.AA, smpStage: S(x.AB), sam: N(x.AC), start: D(x.AH), end: D(x.AI), etdPlan: D(x.AJ),
         c1Qty: N(x.AP), c1Upc: N(x.AY), c2Qty: N(x.BB), c2Upc: N(x.BK), c2Avg: N(x.BH), c2Max: N(x.BF),
         comment: S(x.L), note: typeof x.V === 'string' ? x.V : (x.V == null ? '' : String(x.V)),
         Icode: x.I == null ? null : String(x.I), Pcode: x.P == null ? null : String(x.P),
@@ -395,6 +395,7 @@
 (function (root) {
   'use strict';
   const PE = root.PlanEngine; const isNum = Number.isFinite;
+  const { lotBand, samBand, dayBand } = root.__PE_BASE; const dFromSerial = s => Math.round(s) - 25569;
   const r2 = x => (isNum(x) ? Math.round(x * 1000) / 1000 : null);
   // Bản tóm gọn cho giao diện + lưu db (không chứa dữ liệu thô)
   function view(R, meta) {
@@ -409,9 +410,22 @@
       const add = (m, k) => { if (k == null) return; const x = m[k] = m[k] || [0, 0, 0, 0, 0]; x[0]++; x[1] += q; x[2] += o.stdH; if (isNum(o.cost2)) { x[3] += o.cost2; x[4] += q; } };
       add(c.brand, o.brand); add(c.lot, o.lot); add(c.sam, o.samB); add(c.day, o.dayB);
     }
+    // ---- Data: từng dòng đơn (P = sản xuất, S = SMS, D = dòng chấm – không cộng SL)
+    const nn = x => (isNum(x) ? x : null);
+    const sv = x => (typeof x === 'number' ? (x > 42000 && x < 80000 ? dFromSerial(x) : x) : x == null || typeof x === 'object' ? null : String(x).replace(/\r\n|\r|\n/g, ' ').trim() || null);
+    const dqc = o => [o.stale, o.chkSeason, o.brand === '(trống)', !isNum(o.sam), o.start == null, o.gapBad, isNum(o.c2Upc) && o.c2Upc > 200].map((f, i) => (f ? i : '')).join('');
+    const rowOut = (o, kind) => {
+      const q = kind === 'D' ? NaN : o.qty, c1 = isNum(q) && isNum(o.c1Upc) ? q * o.c1Upc : NaN, c2 = isNum(q) && isNum(o.c2Upc) ? q * o.c2Upc : NaN;
+      const sd = o.start != null && o.end != null ? o.end - o.start + 1 : NaN;
+      return [o.row, kind, o.season, o.factory, nn(o.line), o.part, nn(o.workers), o.brand, o.brandRaw, o.bespoke ? 1 : 0, o.contract, o.style, o.item,
+        nn(q), kind === 'D' ? nn(o.qtyRaw) : null, nn(o.sam), isNum(q) && isNum(o.sam) ? r2(q * o.sam / 3600) : null, o.start, o.end, o.etdPlan, o.facEtd, nn(o.gap), o.matEta,
+        o.inputOk != null ? o.inputOk : o.inputTxt, o.smpStage, sv(o.smpSent), sv(o.smpReply), nn(o.c2Qty), nn(o.c1Qty), r2(o.c1Upc), r2(o.c2Upc), r2(c1), r2(c2), r2(c2 - c1),
+        lotBand(o.c2Qty), isNum(o.c2Avg) && o.c2Max ? r2(o.c2Avg / o.c2Max) : null, o.end != null && o.end >= R.ref && !o.stale ? 1 : 0, dqc(o), o.stale ? 1 : 0, o.factoryRaw, nn(sd), samBand(o.sam), dayBand(sd)];
+    };
+    const rows = [...R.P.map(o => rowOut(o, 'P')), ...R.SMS.map(o => rowOut(o, 'S')), ...R.DOT.map(o => rowOut(o, 'D'))].sort((a, b) => a[0] - b[0]);
     const J = R.juchu;
     return {
-      v: 1, meta, ref: R.ref, snap: R.snap, m0: R.m0, seasons: R.seasons, counts: R.counts,
+      v: 1, rows, meta, ref: R.ref, snap: R.snap, m0: R.m0, seasons: R.seasons, counts: R.counts,
       season: R.season.map(s => { const x = Object.assign({}, s); for (const k in x) if (typeof x[k] === 'number') x[k] = r2(x[k]); return x; }),
       year: R.year, brandTotal: R.brandTotal.slice(0, 25), brandSeason: Object.fromEntries(R.brandTotal.slice(0, 25).map(b => [b.brand, R.brandSeason[b.brand]])),
       lot: R.lot, cap: R.cap, capK: R.capK, heat: R.heat, linePerf: R.linePerf, riskK: R.riskK, lateRate: R.lateRate, K: R.K, dq: R.dq, cube,
@@ -425,7 +439,15 @@
     const parts = {}; const big = ['risk', 'ready', 'gantt', 'juchu', 'cube', 'heat'];
     const core = {}; for (const k in vw) if (!big.includes(k)) core[k] = vw[k];
     parts.core = core; for (const k of big) parts[k] = { [k]: vw[k] };
+    delete core.rows; const rows = vw.rows || [];
+    for (let i = 0; i * 500 < rows.length; i++) parts['r_' + i] = { ['r_' + i]: rows.slice(i * 500, (i + 1) * 500) };
     return Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, JSON.stringify(v)]));
   }
-  PE.view = view; PE.splitView = split;
+  // ghép lại các phần r_0, r_1… thành V.rows sau khi đọc từ db
+  function joinRows(V) {
+    const ks = Object.keys(V).filter(k => /^r_\d+$/.test(k)).sort((a, b) => +a.slice(2) - +b.slice(2));
+    if (ks.length) { V.rows = [].concat(...ks.map(k => V[k])); for (const k of ks) delete V[k]; }
+    return V;
+  }
+  PE.view = view; PE.splitView = split; PE.joinRows = joinRows;
 })(typeof window !== 'undefined' ? window : globalThis);
