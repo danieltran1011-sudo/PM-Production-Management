@@ -21,6 +21,7 @@ Số ngày chuẩn lấy từ file rà soát 20260722, cập nhật theo cuộc 
 | `docs/Leadtime-TIJ-excel.pdf` | Bản PDF của file Excel (không gồm sheet công thức 計算). |
 | `docs/quy-trinh-lead-time.md` | Tài liệu quy trình, bảng thời gian chuẩn, bảng so sánh, việc cần làm sau họp, các điểm còn mở. |
 | `data/nguon/` | Hai file Excel gốc. |
+| `docs/KochinLoss-TongHop.xlsx` | Bảng dữ liệu chung 工賃ロス, gộp 工賃実績比較表 và ライン空き実績 từ thư mục Drive 工賃ロス. Mỗi dòng là một lô hoặc một lần line trống (tháng, nhà máy, khoa, thương hiệu, mã hàng). Kèm các sheet tổng hợp theo tháng, đối chiếu với file gốc và tỷ lệ vận hành. Tạo lại: `python3 scripts/tong_hop_kochin_loss.py <thư_mục_file_gốc> docs/KochinLoss-TongHop.xlsx` (cách đặt tên file gốc ghi trong đầu script). |
 
 ## Sử dụng
 
