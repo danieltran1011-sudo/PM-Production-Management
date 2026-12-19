@@ -37,16 +37,17 @@ STD_CAL_DAYS = 28   # chuẩn mới: ETA trước START 28 ngày lịch
 STD_WORK_DAYS = 24  # = 28 ngày lịch trừ 4 Chủ nhật
 OLD_CAL_DAYS = 21   # chuẩn cũ / cách TIJ đang tính HCM着 (= START − 21, lùi về thứ Tư)
 
-# Ngày nghỉ của nhà máy (ngoài Chủ nhật). Tết là GIẢ ĐỊNH: sửa theo lịch nghỉ chính thức.
+# Ngày nghỉ của nhà máy (ngoài Chủ nhật). Tết 2027: 2/3〜2/11 (lịch APIC). Chủ nhật 2/7 đã nghỉ sẵn.
 HOLIDAYS = [
-    ("2027-02-04", "Tết Nguyên đán (giả định) / 旧正月（仮）"),
-    ("2027-02-05", "Tết Nguyên đán (giả định) / 旧正月（仮）"),
+    ("2027-02-03", "Tết Nguyên đán / 旧正月"),
+    ("2027-02-04", "Tết Nguyên đán / 旧正月"),
+    ("2027-02-05", "Tết Nguyên đán / 旧正月"),
     ("2027-02-06", "Mùng 1 Tết / 旧正月元日"),
-    ("2027-02-08", "Tết Nguyên đán (giả định) / 旧正月（仮）"),
-    ("2027-02-09", "Tết Nguyên đán (giả định) / 旧正月（仮）"),
-    ("2027-02-10", "Tết Nguyên đán (giả định) / 旧正月（仮）"),
-    ("2027-02-11", "Tết Nguyên đán (giả định) / 旧正月（仮）"),
-    ("2027-02-12", "Tết Nguyên đán (giả định) / 旧正月（仮）"),
+    ("2027-02-08", "Tết Nguyên đán / 旧正月"),
+    ("2027-02-09", "Tết Nguyên đán / 旧正月"),
+    ("2027-02-10", "Tết Nguyên đán / 旧正月"),
+    ("2027-02-11", "Tết Nguyên đán / 旧正月"),
+    ("2027-04-16", "Giỗ Tổ Hùng Vương (10/3 âm lịch) / 雄王記念日"),
     ("2027-04-30", "Giải phóng miền Nam / 南部解放記念日"),
     ("2027-05-01", "Quốc tế Lao động / メーデー"),
 ]
@@ -335,8 +336,8 @@ def build(src_name, sheet_name, rows, skipped, out):
         "Tải tuần: giờ chuẩn = số lượng × giây / 3600, rải đều từ START (muộn hơn giữa TIJ và chuẩn mới) trong thời gian may (gồm buffer).",
         "数量は12/10の先行発注で変更予定。新ファイル受領後、本スクリプトを再実行。",
         "Số lượng sẽ đổi sau đơn đặt trước 12/10: nhận file mới thì chạy lại script này.",
-        "旧正月の休日は仮置き。工場カレンダー確定後に上表を修正（雄王記念日も追加要）。",
-        "Ngày nghỉ Tết đang là giả định; sửa theo lịch nhà máy (thêm Giỗ Tổ Hùng Vương).",
+        "旧正月の休日は 2/3〜2/11（APIC工場カレンダー）。雄王記念日 4/16、4/30、5/1 を含む。",
+        "Nghỉ Tết 2/3〜2/11 theo lịch APIC; có cả Giỗ Tổ 16/4, 30/4, 1/5.",
     ]
     if skipped:
         notes.append("対象外（APIC以外）/ Không tính (không may tại APIC): " +
