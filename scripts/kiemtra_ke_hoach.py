@@ -2,6 +2,7 @@
 
 Chạy:
     python3 -I scripts/kiemtra_ke_hoach.py <file_ke_hoach.xlsx> [sheet] [file_ra.xlsx] [ngay_giao_ma_giat]
+        [--so-sanh <file_bản_trước.xlsx> <sheet>]   (thêm sheet 前回比較: TIJ đổi gì so với bản trước)
 
 - sheet: tên sheet kế hoạch (mặc định: sheet đầu tiên).
 - file_ra: mặc định out/<tên file gốc>_kiem-tra.xlsx (thư mục out/ không đưa lên git
@@ -67,7 +68,7 @@ COLS = OrderedDict([
     ("sew", ["縫製期間"]),
     ("buf", ["縫製期間バッファ"]),
     ("sew_tot", ["縫製期間見込み"]),
-    ("due", ["納期"]),
+    ("due", ["納期", "納品"]),
     ("kitami", ["キタミ着"]),
     ("hcm_dep", ["HCM発"]),
     ("wash", ["追加加工（洗いなど）", "加工"]),
@@ -87,15 +88,23 @@ def read_plan(path, sheet):
     wb = load_workbook(path, data_only=True)
     ws = wb[sheet] if sheet else wb.worksheets[0]
     heads = {}
+    filled = lambda col: sum(1 for r in range(3, ws.max_row + 1) if ws.cell(r, col).value not in (None, ""))
     for c in ws[2]:
         h = norm(c.value)
-        if h and h not in heads:
+        if not h:
+            continue
+        # Trùng tên tiêu đề (vd 2 cột 先行発注内容): lấy cột có nhiều dữ liệu hơn
+        if h not in heads or filled(c.column) > filled(heads[h]):
             heads[h] = c.column
     col = {}
     for key, names in COLS.items():
         for n in names:
             if n in heads:
                 col[key] = heads[n]
+                break
+            alt = [h for h in heads if h.startswith(n + "/")]  # vd "HCM発/SHA発"
+            if alt:
+                col[key] = heads[alt[0]]
                 break
     # 'pre' (Z) và 'note_pre' (BJ) trùng chữ 先行 ở vài file: lấy cột 先行 sau cùng cho note_pre
     last_pre = [c.column for c in ws[2] if norm(c.value) == "先行"]
@@ -112,9 +121,28 @@ def read_plan(path, sheet):
             continue
         rec = {k: ws.cell(r, c).value for k, c in col.items()}
         rec["row"] = r
+        rec["code"] = str(code).replace("\xa0", " ").strip()
         for k in ("due", "kitami", "hcm_dep", "wash", "end", "start", "eta", "iribune"):
             v = rec.get(k)
             rec[k] = v.date() if isinstance(v, dt.datetime) else (v if isinstance(v, dt.date) else None)
+        # Ô số đang ghi chữ (vd "確認中"): ghi chú lại, dùng số tạm để vẫn tính được
+        rec["pending"] = []
+        for k, lab in (("qty", "枚数"), ("sec", "秒数"), ("sew", "縫製期間"), ("buf", "バッファ"), ("sew_tot", "縫製期間見込み")):
+            v = rec.get(k)
+            if v is not None and not isinstance(v, (int, float)):
+                rec["pending"].append("%s「%s」" % (lab, str(v).strip()))
+                rec[k] = None
+        if rec.get("sec") is None and "秒数" not in " ".join(rec["pending"]):
+            rec["pending"].append("秒数 trống")
+        if rec.get("sew_tot") is None:
+            rec["sew_tot"] = rec.get("sew") if isinstance(rec.get("sew"), (int, float)) else (
+                (rec["end"] - rec["start"]).days if rec.get("end") and rec.get("start") else 0)
+        if rec.get("buf") is None:
+            rec["buf"] = 0
+        # Thời gian dư thực tế = END − START − ngày may (không gồm buffer). Mã thường: = buffer.
+        sew = rec.get("sew") if isinstance(rec.get("sew"), (int, float)) else None
+        if sew is not None and rec.get("end") and rec.get("start"):
+            rec["buf"] = max(0, (rec["end"] - rec["start"]).days - int(sew))
         if str(rec.get("factory") or "").upper() != "APIC":
             skipped.append(rec)
             continue
@@ -176,12 +204,25 @@ def evaluate(rec):
 
 
 def has_wash(rec):
-    """Mã giặt sản phẩm: cột 加工 sớm hơn HCM発 cả tháng (bình thường chỉ 6 ngày)."""
-    return bool(rec.get("wash") and rec.get("hcm_dep") and (rec["hcm_dep"] - rec["wash"]).days > 14)
+    """Mã giặt sản phẩm: có ~1 tháng giặt giữa END và HCM発.
+
+    TIJ ghi khoảng này ở hai chỗ tùy bản: sau cột 加工 (HCM発 − 加工 ≈ 37 ngày, bản 12/08) hoặc
+    trước cột 加工 (加工 − END ≈ 31 ngày, bản 12/18). Mã thường: 6 và 14 ngày; tuyến SHA: 16 và 7.
+    """
+    w = rec.get("wash")
+    gaps = []
+    if w and rec.get("hcm_dep"):
+        gaps.append((rec["hcm_dep"] - w).days)
+    if w and rec.get("end"):
+        gaps.append((w - rec["end"]).days)
+    return bool(gaps) and max(gaps) > 25
 
 
 def remarks(rec, ev):
     notes = []
+    if rec.get("pending"):
+        notes.append("Chưa chốt / 未確定: %s → tạm dùng ngày may %s, buffer %s"
+                     % ("、".join(rec["pending"]), rec.get("sew_tot"), rec.get("buf")))
     if ev["hol_in"]:
         notes.append("Tết/lễ trong khoảng ETA→START (%d ngày nghỉ) / 期間内に祝日%d日" % (len(ev["hol_in"]), len(ev["hol_in"])))
     if has_wash(rec):
@@ -195,7 +236,8 @@ def remarks(rec, ev):
         if "SKU" in str(rec.get("pre_txt") or ""):
             notes.append("Đặt trước gồm SKU (12/10) — số lượng có thể đổi / SKU含む先行発注（12/10）数量変更あり")
         else:
-            notes.append("Đặt trước vải / 生地先行発注")
+            txt = str(rec.get("pre_txt") or "").strip()
+            notes.append("Đặt trước / 先行発注: %s" % txt if txt else "Đặt trước vải / 生地先行発注")
     return "\n".join(notes)
 
 
@@ -287,8 +329,8 @@ def build(src_name, sheet_name, rows, skipped, out):
         "Ngày HCM着, START, END, buffer lấy từ kế hoạch TIJ. TIJ tính HCM着 = START − 21 ngày, lùi về thứ Tư (21–27 ngày).",
         "新基準START = HCM着 + 稼働日%d日（日曜・祝日除く）。通常は暦日%d日。" % (STD_WORK_DAYS, STD_CAL_DAYS),
         "START theo chuẩn mới = ETA + %d ngày làm việc (trừ CN, ngày lễ), bình thường = %d ngày lịch." % (STD_WORK_DAYS, STD_CAL_DAYS),
-        "遅れ日数 = 新基準START − TIJ計画START。縫製バッファ（縫製期間の20%）以内なら工場出荷日に影響なし。",
-        "Số ngày trễ = START chuẩn mới − START TIJ. Nếu ≤ buffer may (20% thời gian may) thì không ảnh hưởng ngày xuất xưởng.",
+        "遅れ日数 = 新基準START − TIJ計画START。余裕日数（END − START − 縫製期間。通常は縫製期間の20%バッファ）以内なら工場出荷日に影響なし。",
+        "Số ngày trễ = START chuẩn mới − START TIJ. Nếu ≤ dư thời gian (END − START − ngày may; mã thường = buffer 20%) thì không ảnh hưởng ngày xuất xưởng.",
         "週別負荷：標準時間 = 枚数×秒数/3600 を開始日（TIJ STARTと新基準STARTの遅い方）から縫製期間（見込み）に均等配分。",
         "Tải tuần: giờ chuẩn = số lượng × giây / 3600, rải đều từ START (muộn hơn giữa TIJ và chuẩn mới) trong thời gian may (gồm buffer).",
         "数量は12/10の先行発注で変更予定。新ファイル受領後、本スクリプトを再実行。",
@@ -316,7 +358,7 @@ def build(src_name, sheet_name, rows, skipped, out):
 
     heads = [
         ("No", 4), ("品番\nMã hàng", 11), ("品名\nTên hàng", 26), ("新/継\nMới/LL", 7), ("枚数\nSL", 7),
-        ("秒数\nSAH (giây)", 8), ("縫製期間\n見込み\nNgày may\n(gồm buffer)", 9), ("バッファ\nBuffer", 7),
+        ("秒数\nSố giây\n/sp", 8), ("縫製期間\n見込み\nNgày may\n(gồm buffer)", 9), ("余裕日数\nDư thời gian\n(END−START\n−ngày may)", 10),
         ("納期\nGiao hàng", 10), ("HCM発\nRời HCM", 10), ("縫製END\nEND", 10),
         ("TIJ 縫製START\nSTART TIJ", 11), ("HCM着\nETA HCM", 11),
         ("暦日\nETA→START\nNgày lịch", 9), ("稼働日\nETA→START\nNgày làm việc", 10),
@@ -479,9 +521,55 @@ def build(src_name, sheet_name, rows, skipped, out):
     return results, weeks, totals, counts
 
 
+def compare(old_rows, new_results):
+    """So với bản trước: thay đổi số lượng, giây, ETA, START, đánh giá; mã thêm / bỏ."""
+    old = {r["code"]: (r, evaluate(r)) for r in old_rows}
+    new = {rec["code"]: (rec, ev) for rec, ev in new_results if not rec.get("scenario")}
+    out = []
+    for code, (rec, ev) in new.items():
+        if code not in old:
+            out.append((code, "Mã mới / 追加", "", "SL %s, giây %s, ETA %s, START %s" % (
+                rec.get("qty"), rec.get("sec") or "—", rec["eta"].strftime("%m/%d"), rec["start"].strftime("%m/%d"))))
+            continue
+        o, oev = old[code]
+        for k, lab in (("qty", "枚数 / SL"), ("sec", "秒数 / giây"), ("sew_tot", "縫製期間 / ngày may"),
+                       ("eta", "HCM着 / ETA"), ("start", "START"), ("end", "END"), ("due", "納期")):
+            a, b = o.get(k), rec.get(k)
+            if a != b:
+                f = (lambda x: x.strftime("%m/%d")) if isinstance(a or b, dt.date) else (lambda x: "—" if x is None else x)
+                out.append((code, lab, f(a) if a is not None else "—", f(b) if b is not None else "—"))
+        if oev["verdict"] != ev["verdict"]:
+            out.append((code, "判定 / Đánh giá", "%s (trễ %d)" % (oev["verdict"], oev["late"]), "%s (trễ %d)" % (ev["verdict"], ev["late"])))
+    for code in old:
+        if code not in new:
+            out.append((code, "Bỏ khỏi kế hoạch / 削除", "", ""))
+    return out
+
+
+def add_compare_sheet(path, label, diffs):
+    wb = load_workbook(path)
+    ws = wb.create_sheet("前回比較", 1)
+    ws["A1"] = "前回比較 / So với bản trước (%s)" % label
+    ws["A1"].font = font(14, True, ACCENT)
+    for i, (h, w) in enumerate([("品番\nMã hàng", 13), ("項目\nMục", 22), ("前回\nBản trước", 26), ("今回\nBản này", 44)], 1):
+        put(ws, 3, i, h, font(9, True), HEAD, CENTER)
+        ws.column_dimensions[L(i)].width = w
+    for r, row in enumerate(diffs, 4):
+        for c, v in enumerate(row, 1):
+            put(ws, r, c, v, font(10, c == 1), al=WRAP)
+    if not diffs:
+        ws.cell(4, 1, "Không có thay đổi / 変更なし").font = font(10, False, MUTED)
+    wb.save(path)
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
+    prev = None
+    if "--so-sanh" in sys.argv:  # --so-sanh <file_bản_trước.xlsx> <sheet>
+        i = sys.argv.index("--so-sanh")
+        prev = sys.argv[i + 1:i + 3]
+        del sys.argv[i:i + 3]
     src = sys.argv[1]
     sheet = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
     base = os.path.splitext(os.path.basename(src))[0]
@@ -499,6 +587,13 @@ def main():
             rec["code"], rec.get("qty"), rec["eta"].strftime("%m/%d"), rec["start"].strftime("%m/%d"),
             ev["cal"], ev["work"], ev["std_start"].strftime("%m/%d"), ev["late"], rec.get("buf"), ev["verdict"],
             "  [%s]" % rec["scenario"] if rec.get("scenario") else ""))
+    if prev:
+        _, old_rows, _ = read_plan(prev[0], prev[1])
+        diffs = compare(old_rows, results)
+        add_compare_sheet(out, "%s / %s" % (os.path.basename(prev[0]), prev[1]), diffs)
+        print("So với bản trước (%d thay đổi):" % len(diffs))
+        for d in diffs:
+            print("  ", " | ".join(str(x) for x in d))
     print("Tải tuần (giờ chuẩn / số mã):")
     for wk, t, c in zip(weeks, totals, counts):
         print("  %s  %6.0f h  %d mã" % (wk.strftime("%Y-%m-%d"), t, c))
