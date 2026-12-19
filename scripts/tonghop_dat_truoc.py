@@ -2,6 +2,7 @@
 
 Chạy:
     python3 -I scripts/tonghop_dat_truoc.py <file_明細.xlsx> [file_明細_2.xlsx ...] [-o file_ra.xlsx]
+        [--them-nha-may <tên nhà máy>]   (tính cả mã ghi nhà máy này, vd mã đang chuyển sang APIC)
 Nhiều file thì gộp chung một bảng (vd các nhóm hàng của từng người phụ trách TIJ).
 
 Quy tắc đặt nguyên phụ liệu khi đặt trước (TIJ, mỗi mùa như nhau):
@@ -345,6 +346,11 @@ def build(srcs, styles, out, issues):
 def main():
     args = sys.argv[1:]
     out = None
+    extra = []  # nhà máy ghi trong file nhưng đang chuyển sang APIC: --them-nha-may <tên>
+    while "--them-nha-may" in args:
+        i = args.index("--them-nha-may")
+        extra.append(args[i + 1].upper())
+        args = args[:i] + args[i + 2:]
     if "-o" in args:
         i = args.index("-o")
         out = args[i + 1]
@@ -360,13 +366,20 @@ def main():
         recs += r_
         style_md.update(m_)
         diffs += d_
-    others = [r for r in recs if str(r.get("factory") or "").upper() != FACTORY]
-    recs = [r for r in recs if str(r.get("factory") or "").upper() == FACTORY]
+    ok = {FACTORY} | set(extra)
+    moved = [r for r in recs if str(r.get("factory") or "").upper() in extra]
+    others = [r for r in recs if str(r.get("factory") or "").upper() not in ok]
+    recs = [r for r in recs if str(r.get("factory") or "").upper() in ok]
     styles = aggregate(recs, style_md)
     for s in styles:
         s["file"] = next(iter(s["colors"].values()))["file"]
     issues = checks(styles, diffs, dt.date.today())
     seen = set()
+    for r in moved:
+        if r["code"] not in seen:
+            seen.add(r["code"])
+            issues.insert(0, (r["code"], "", "工場欄が%s（%s移管検討中として集計）/ File ghi %s, đang tính như chuyển sang %s"
+                              % (r.get("factory"), FACTORY, r.get("factory"), FACTORY), ""))
     for r in others:
         if r["code"] not in seen:
             seen.add(r["code"])
