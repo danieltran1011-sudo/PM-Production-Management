@@ -39,6 +39,7 @@ OLD_CAL_DAYS = 21   # chuẩn cũ / cách TIJ đang tính HCM着 (= START − 21
 
 # Ngày nghỉ của nhà máy (ngoài Chủ nhật). Tết 2027: 2/3〜2/11 (lịch APIC). Chủ nhật 2/7 đã nghỉ sẵn.
 HOLIDAYS = [
+    ("2027-01-01", "Tết Dương lịch / 元日"),
     ("2027-02-03", "Tết Nguyên đán / 旧正月"),
     ("2027-02-04", "Tết Nguyên đán / 旧正月"),
     ("2027-02-05", "Tết Nguyên đán / 旧正月"),
@@ -50,6 +51,10 @@ HOLIDAYS = [
     ("2027-04-16", "Giỗ Tổ Hùng Vương (10/3 âm lịch) / 雄王記念日"),
     ("2027-04-30", "Giải phóng miền Nam / 南部解放記念日"),
     ("2027-05-01", "Quốc tế Lao động / メーデー"),
+    ("2027-07-27", "Ngày Thương binh liệt sĩ / 傷病兵・殉職者の日"),
+    ("2027-09-02", "Quốc khánh / 国慶節"),
+    ("2027-09-03", "Quốc khánh (nghỉ thêm) / 国慶節 連休"),
+    ("2027-11-24", "Ngày Văn hóa Việt Nam / ベトナム文化の日"),
 ]
 
 # Ngày giao mới cho các mã giặt sản phẩm (tham số thứ 4, vd 2027-07-15): thêm dòng phương án.
